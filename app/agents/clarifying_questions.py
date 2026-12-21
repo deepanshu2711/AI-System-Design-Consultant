@@ -1,6 +1,7 @@
 from langchain_core.prompts import ChatPromptTemplate
 from langgraph.types import Command, interrupt
 
+from app.guardrails.instances import output_gaurdrail
 from app.prompts.clarifying_questions.v1 import CLARIFYING_QUESTIONS_SYSTEM_PROMPT, FOLLOWUP_ASSESSMENT_SYSTEM_PROMPT
 from app.schema.clarification import ClarificationAssessment, ClarifyingQuestions
 from app.state.desgin_state import DesignState
@@ -34,6 +35,14 @@ async def clarifying_questions_agent(state: DesignState):
     if rounds == 0:
         generated = await questions_chain.ainvoke({"user_query": state['user_query']})
 
+        result = output_gaurdrail.validate(generated,ClarifyingQuestions)
+        if not result.passed:
+            raise ValueError(
+                f"Invalid clarifying questions: {result.errors}"
+            )
+
+        generated = result.validated_output
+
         answers = interrupt({
             "message": "A few questions before I start the design:",
             "questions": generated.questions,
@@ -54,6 +63,14 @@ async def clarifying_questions_agent(state: DesignState):
             "user_query": state['user_query'],
             "answers": existing_clarification,
         })
+
+        result = output_gaurdrail.validate(assessment,ClarificationAssessment)
+        if not result.passed:
+            raise ValueError(
+                f"Invalid clarification assessment: {result.errors}"
+            )
+
+        assessment = result.validated_output
 
         if assessment.needs_followup and assessment.followup_questions:
             followup_answers = interrupt({
