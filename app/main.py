@@ -1,4 +1,5 @@
 from app.guardrails.input_gaurdrail import InputGaurdrail
+from app.utils.llm_factory import build_llm
 from app.utils.retry import RETRYABLE_ERRORS
 from app.utils.helpers import format_response
 from app.utils import event_bus
@@ -17,7 +18,13 @@ load_dotenv()
 
 
 app = FastAPI()
-input_gaurdrail = InputGaurdrail()
+input_guardrail = InputGaurdrail(
+    llm=build_llm(
+        num_predict=50,
+        timeout=15,
+        repeat_penalty=1.0,
+    )
+)
 
 app.add_middleware(
     CORSMiddleware,
@@ -89,21 +96,22 @@ async def run_and_stream(thread_id: str, graph_input, config: dict) -> dict:
 
 @app.post('/design/start')
 async def start_design(req: StartDesignRequest):
-    thread_id = req.thread_id or str(uuid.uuid4())
     #NOTE: 1. Validate incomming user request
-    validation_result = input_gaurdrail.validate(req.user_query)
+    validation_result = await input_guardrail.validate(req.user_query)
+    print('validate done:', validation_result)
     if not validation_result.allowed:
         raise HTTPException(
             status_code=400,
             detail=validation_result.reason
         )
 
-    print('validation result:', validation_result)
+
+    thread_id = req.thread_id or str(uuid.uuid4())
 
     return await run_and_stream(
         thread_id,
         {
-            "user_query": req.user_query,
+            "user_query": validation_result.sanitized_input,
             "messages": None,
             "clarified_requirements": None,
             "user_clarifications": None,
