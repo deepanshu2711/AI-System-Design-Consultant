@@ -17,7 +17,7 @@ from app.schema.traffic import TrafficEstimate
 
 
 class DesignState(TypedDict):
-    messages: Annotated[list[BaseMessage], add] | None
+    messages: Annotated[list[BaseMessage], add]
     user_query: str
     clarified_requirements: RequirementSpec | None
     user_clarifications: dict | None
@@ -38,4 +38,5 @@ class DesignState(TypedDict):
     review_feedback: ReviewFeedback | None
     review_iterations: int
 
-    errors: Annotated[list[AgentError], add] | None
+    errors: Annotated[list[AgentError], add]
+    run_status: str | None

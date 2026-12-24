@@ -55,8 +55,14 @@ async def architecture_reviewer_agent(state: DesignState):
     if feedback.approved or iterations >= MAX_REVIEW_ITERATIONS:
         return Command(
             goto="supervisor",
+            # Command.PARENT only carries what is listed here, so the revised
+            # designs must be passed up explicitly or they are lost.
             update={"review_feedback": feedback,
-                    "review_iterations": iterations},
+                    "review_iterations": iterations,
+                    "database_design": state.get("database_design"),
+                    "cache_design": state.get("cache_design"),
+                    "queue_expert": state.get("queue_expert"),
+                    "api_design": state.get("api_design")},
             graph=Command.PARENT,
         )
 

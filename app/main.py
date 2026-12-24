@@ -112,7 +112,7 @@ async def start_design(req: StartDesignRequest):
         thread_id,
         {
             "user_query": validation_result.sanitized_input,
-            "messages": None,
+            "messages": [],
             "clarified_requirements": None,
             "user_clarifications": None,
             "clarification_rounds": 0,
@@ -127,7 +127,8 @@ async def start_design(req: StartDesignRequest):
             "microservice_design": None,
             "review_feedback": None,
             "review_iterations": 0,
-            "errors": None
+            "errors": [],
+            "run_status": None
         },
         {"configurable": {"thread_id": thread_id}},
     )
