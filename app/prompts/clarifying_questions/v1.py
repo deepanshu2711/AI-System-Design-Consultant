@@ -16,7 +16,7 @@ questions matter for how the system gets designed.
 
 FOLLOWUP_ASSESSMENT_SYSTEM_PROMPT = """You are reviewing a user's answers to clarifying 
 questions about a system design request. Determine if their answers are specific enough 
-to proceed, or if a short follow-up round is needed.
+to proceed, or if a short follow-up round is needed .
 
 Ask a follow-up ONLY if an answer is genuinely too vague to act on (e.g. "a lot of users" 
 with no number, or "make it fast" with no latency target). Do NOT ask follow-ups just to 

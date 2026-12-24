@@ -6,8 +6,10 @@ from app.prompts.clarifying_questions.v1 import CLARIFYING_QUESTIONS_SYSTEM_PROM
 from app.schema.clarification import ClarificationAssessment, ClarifyingQuestions
 from app.state.desgin_state import DesignState
 from app.utils.error_handling import catch_agent_errors
-from app.utils.llm_factory import llm
+from app.utils.llm_factory import build_llm
 from app.utils.timing import timed_node
+
+llm = build_llm(num_predict=512,repeat_penalty=1.1)
 
 questions_prompt = ChatPromptTemplate.from_messages([
     ("system", CLARIFYING_QUESTIONS_SYSTEM_PROMPT),
@@ -22,77 +24,63 @@ assessment_prompt = ChatPromptTemplate.from_messages([
      "Product prompt: \"{user_query}\"\n\nUser's answers so far:\n{answers}\n\nAssess if follow-up is needed."),
 ])
 assessment_chain = assessment_prompt | llm.with_structured_output(ClarificationAssessment)
-
 MAX_CLARIFICATION_ROUNDS = 3
 
+def _validate(output,schema):
+    result = output_gaurdrail.validate(output,schema)
+    if not result.passed:
+        raise ValueError(f"Invalid {schema.__name__}: {result.errors}")
+    return result.validated_output
 
 @timed_node("clarifying_questions_agent")
 @catch_agent_errors("clarifying_questions_agent")
 async def clarifying_questions_agent(state: DesignState):
     rounds = state['clarification_rounds']
-    existing_clarification = state["user_clarifications"] or {}
+    answers = state["user_clarifications"] or {}
+    pending = state["pending_questions"] or {}
 
-    if rounds == 0:
-        generated = await questions_chain.ainvoke({"user_query": state['user_query']})
-
-        result = output_gaurdrail.validate(generated,ClarifyingQuestions)
-        if not result.passed:
-            raise ValueError(
-                f"Invalid clarifying questions: {result.errors}"
-            )
-
-        generated = result.validated_output
-
-        answers = interrupt({
-            "message": "A few questions before I start the design:",
-            "questions": generated.questions,
+    if pending:
+        new_answers = interrupt({
+            "message": (
+                "A few questions before I start the design:" if rounds == 0
+                else "Just a couple follow-ups to make sure I get this right:"
+            ),
+            "questions": pending,
         })
-
-        merged = {**existing_clarification, **answers}
-
         return Command(
             goto="clarifying_questions_agent",
             update={
-                "user_clarifications": merged,
+                "user_clarifications": {**answers, **new_answers},
                 "clarification_rounds": rounds + 1,
-            }
+                "pending_questions": None,
+            },
         )
 
-    if rounds < MAX_CLARIFICATION_ROUNDS:
-        assessment = await assessment_chain.ainvoke({
-            "user_query": state['user_query'],
-            "answers": existing_clarification,
-        })
+    questions = []
+    if rounds == 0 :
+        generated = _validate(
+            await questions_chain.ainvoke({"user_query": state["user_query"]}),
+            ClarifyingQuestions,
+        )
+        questions = generated.questions
 
-        result = output_gaurdrail.validate(assessment,ClarificationAssessment)
-        if not result.passed:
-            raise ValueError(
-                f"Invalid clarification assessment: {result.errors}"
-            )
+    elif rounds < MAX_CLARIFICATION_ROUNDS:
+        assessment = _validate(
+            await assessment_chain.ainvoke({
+                "user_query": state["user_query"],
+                "answers": answers,
+            }),
+            ClarificationAssessment,
+        )
+        if assessment.needs_followup:
+            questions = assessment.followup_questions
 
-        assessment = result.validated_output
-
-        if assessment.needs_followup and assessment.followup_questions:
-            followup_answers = interrupt({
-                "message": "Just a couple follow-ups to make sure I get this right:",
-                "questions": assessment.followup_questions,
-            })
-            merged = {**existing_clarification, **followup_answers}
-
-            return Command(
-                goto="clarifying_questions_agent",
-                update={
-                    "user_clarifications": merged,
-                    "clarification_rounds": rounds + 1,
-                }
-            )
-
+    if questions:
         return Command(
-            goto="supervisor",
-            update={"user_clarifications": existing_clarification}
+            goto="clarifying_questions_agent",
+            update={"pending_questions": questions},
         )
 
-    return Command(
-        goto="supervisor",
-        update={"user_clarifications": existing_clarification}
-    )
+    return Command(goto="supervisor", update={"user_clarifications": answers})
+
+

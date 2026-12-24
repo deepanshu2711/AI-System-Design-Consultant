@@ -22,6 +22,7 @@ class DesignState(TypedDict):
     clarified_requirements: RequirementSpec | None
     user_clarifications: dict | None
     clarification_rounds: int
+    pending_questions: list[str] | None
 
     traffic_estimates: TrafficEstimate | None
     capacity_plan: CapacityPlan | None

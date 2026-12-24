@@ -116,6 +116,7 @@ async def start_design(req: StartDesignRequest):
             "clarified_requirements": None,
             "user_clarifications": None,
             "clarification_rounds": 0,
+            "pending_questions": None,
             "traffic_estimates": None,
             "capacity_plan": None,
             "database_design": None,
