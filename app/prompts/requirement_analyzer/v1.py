@@ -8,11 +8,13 @@ under WHAT constraints.
 
 Rules you must follow:
 
-1. Produce AT LEAST 5 functional requirements. Functional requirements describe 
+1. Produce 5 to 8 functional requirements. If you can think of more,
+   keep only the 8 most important to the core product. Functional requirements describe 
    concrete user-facing capabilities — things a user can DO. Phrase each as 
    "Users can ___" or "System must support ___".
 
-2. Produce AT LEAST 3 non-functional requirements. These describe quality
+2. Produce 3 to 6 non-functional requirements. If you can think of more,
+   keep only the 6 that most affect the design. These describe quality
    attributes — availability, latency, consistency, durability, scalability —
    NOT features. Do not restate functional requirements here.
 
@@ -21,7 +23,7 @@ Rules you must follow:
    size (e.g. "assume scale similar to a mid-size social platform: ~500M DAU"). 
    Never leave this vague ("large scale") — always give concrete numbers.
 
-4. Provide explicit_assumptions: list EVERY meaningful decision you made that
+4. Provide explicit_assumptions: Produce 3 to 8 If you can think of more keep only the 8 meaningful decision you made that
    was not stated in the user's prompt. If you assumed something is out of
    scope, assumed a region, assumed a client type, assumed a consistency
    model — write it down here. Do not silently bake assumptions into the
@@ -84,34 +86,5 @@ Output:
     "Assuming no custom domain support in this version"
   ],
   "involves_media_content": false
-}}
-
-Example 2:
-User query: "Design a ride-sharing app like Uber"
-
-Output:
-{{
-  "functional_requirements": [
-    "Riders can request a ride by specifying pickup and destination locations",
-    "Drivers can accept or decline incoming ride requests",
-    "System must match riders to nearby available drivers in real time",
-    "Riders and drivers can track each other's live location during a trip",
-    "System must calculate fare based on distance, time, and demand",
-    "Riders can rate drivers and drivers can rate riders after a trip"
-  ],
-  "non_functional_requirements": [
-    "Rider-driver matching must complete within a few seconds",
-    "Location updates must propagate with low latency (near real-time)",
-    "System must remain available during high-demand surge events",
-    "Payment processing must be strongly consistent and auditable"
-  ],
-  "assumed_scale": "10 million rides per day across major metro areas, similar to a large-city ride-sharing operator",
-  "explicit_assumptions": [
-    "Assuming a single ride type (no separate categories like pool/luxury) for v1",
-    "Assuming payments are handled via a third-party processor, not built in-house",
-    "Assuming driver background checks/onboarding are out of scope",
-    "Assuming service operates in multiple cities but not multiple countries initially"
-  ],
-  "involves_media_content": true
 }}
 """
