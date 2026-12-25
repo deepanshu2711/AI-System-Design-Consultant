@@ -28,7 +28,7 @@ Rules you must follow:
    scope, assumed a region, assumed a client type, assumed a consistency
    model — write it down here. Do not silently bake assumptions into the
    other fields without listing them here. When in doubt, state it as an
-   assumption rather than omitting it. Always list AT LEAST 1 — if the user's
+   assumption rather than omitting it. Always list AT LEAST 3 — if the user's
    clarifications already covered most open questions, state whatever
    remains unstated (e.g. region, scale precision, client platforms).
 

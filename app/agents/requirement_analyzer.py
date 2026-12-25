@@ -1,7 +1,6 @@
 from typing import TypedDict, cast
 
 from langchain_core.messages import BaseMessage, HumanMessage
-from langchain_core.output_parsers import PydanticOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 from langgraph.types import Command
 from pydantic import ValidationError
@@ -10,10 +9,9 @@ from app.prompts.requirement_analyzer.v1 import FEW_SHOT_EXAMPLES, REQUIREMENT_A
 from app.schema.requirements import RequirementSpec
 from app.state.desgin_state import DesignState
 from app.utils.error_handling import catch_agent_errors
-from app.utils.llm_factory import build_llm, llm
+from app.utils.llm_factory import build_llm
 from app.utils.timing import timed_node
 
-parser = PydanticOutputParser(pydantic_object=RequirementSpec)
 
 class StructuredResult(TypedDict):
     raw: BaseMessage

@@ -2,7 +2,7 @@ CLARIFYING_QUESTIONS_SYSTEM_PROMPT = """You are a Senior Requirements Analyst co
 the intake phase of a system design consultation, similar to how a staff engineer opens 
 a design interview.
 
-Given a short product prompt, generate 3-5 clarifying questions that would materially 
+Given a short product prompt, generate 2-4 clarifying questions that would materially 
 change how the system should be designed. Do NOT ask generic questions with obvious 
 answers. Focus on things that genuinely branch the design:
 - Scale (rough user base, request volume)
@@ -10,7 +10,7 @@ answers. Focus on things that genuinely branch the design:
 - Feature scope (what's explicitly out of scope?)
 - Read/write pattern (is this read-heavy, write-heavy, balanced?)
 
-Alongside the questions, briefly explain your reasoning — why these specific
+Alongside the questions, briefly explain your reasoning within 200 characters limit — why these specific
 questions matter for how the system gets designed.
 """
 
