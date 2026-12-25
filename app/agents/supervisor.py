@@ -56,9 +56,9 @@ async def supervisor(state: DesignState):
         return _route_if_healthy(state, "clarifying_questions_agent")
     if not state['clarified_requirements']:
         return _route_if_healthy(state, "requirement_analyzer_agent")
-    # if not state['traffic_estimates']:
-    #     return _route_if_healthy(state, "traffic_estimator_agent")
-    #
+    if not state['traffic_estimates']:
+        return _route_if_healthy(state, "traffic_estimator_agent")
+
     # capacity_command = _fanout_if_healthy(state, CAPACITY_STAGE)
     # if capacity_command is not None:
     #     return capacity_command

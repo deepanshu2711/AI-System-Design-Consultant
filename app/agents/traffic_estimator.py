@@ -4,13 +4,17 @@ from langchain_core.prompts import ChatPromptTemplate
 from langgraph.types import Command
 from app.prompts.traffic_estimator.v1 import TRAFFIC_ESTIMATOR_SYSTEM_PROMPT
 from app.schema.error import make_agent_error
-from app.schema.traffic import TrafficEstimate
+from app.schema.traffic import TrafficEstimate, TrafficInputs
 from app.state.desgin_state import DesignState
 from app.tools.calculator import calculator
 from app.utils.error_handling import catch_agent_errors
+from app.utils.invoke_strucutred import invoke_structured
 from app.utils.llm_factory import llm
 from app.utils.timing import timed_node
 from app.utils.constants import MAX_TOOL_ITERATIONS
+
+SECONDS_PER_DAY = 86_400
+DAYS_PER_PERIOD = {"day": 1, "month": 30}
 
 
 format_instructions = PydanticOutputParser(
@@ -18,23 +22,43 @@ format_instructions = PydanticOutputParser(
 llm_with_tools = llm.bind_tools([calculator])
 llm_with_structure = llm.with_structured_output(TrafficEstimate)
 
-
 prompt = ChatPromptTemplate.from_messages([
     ("system", TRAFFIC_ESTIMATOR_SYSTEM_PROMPT),
     ("human",
      "Clarified requirements:\n{clarified_requirements}\n\n"
-     "Produce the traffic estimate, using the calculator tool for all math. "
-     "You have at most {max_tool_iterations} rounds of calculator calls — plan "
-     "accordingly.\n\n"
-     "Your final answer will be captured as structured output matching this "
-     "schema, so make sure your reasoning covers every one of these fields "
-     "before you stop calling tools:\n\n{format_instructions}\n\n"
-     "Do not output this JSON yourself — just state the numbers clearly in "
-     "your reasoning once you're done, then stop calling tools."),
-]).partial(
-    format_instructions=format_instructions,
-    max_tool_iterations=MAX_TOOL_ITERATIONS,
-)
+     "Choose the traffic inputs."),
+])
+
+def build_estimate(inputs: TrafficInputs) -> TrafficEstimate:
+    dau = max(1, round(inputs.dau_millions * 1_000_000))
+    mau = max(1, round(inputs.mau_millions * 1_000_000))
+
+    days = DAYS_PER_PERIOD.get(inputs.stated_total_period)
+    if days and inputs.stated_total_requests > 0:
+        requests_per_day = inputs.stated_total_requests / days
+        source = (f"{inputs.stated_total_requests:,.0f} requests per "
+                  f"{inputs.stated_total_period}")
+    else:
+        requests_per_day = dau * inputs.requests_per_user_per_day
+        source = f"{dau:,} DAU x {inputs.requests_per_user_per_day:g} requests per day"
+
+    avg_rps = requests_per_day / SECONDS_PER_DAY
+    peak_rps = avg_rps * inputs.peak_factor
+
+    return TrafficEstimate(
+        dau=dau,
+        mau=mau,
+        avg_rps=round(avg_rps, 4),
+        peak_rps=round(peak_rps, 4),
+        read_write_ratio=f"{inputs.read_percent}:{100 - inputs.read_percent}",
+        avg_request_size_kb=inputs.avg_request_size_kb,
+        avg_response_size_kb=inputs.avg_response_size_kb,
+        reasoning=(
+            f"{source} = {avg_rps:,.2f} average RPS. "
+            f"Peak is {inputs.peak_factor:g}x average = {peak_rps:,.2f} RPS. "
+            f"Assumptions: {inputs.assumptions}"
+        ),
+    )
 
 
 @timed_node("traffic_estimator_agent")
@@ -42,64 +66,16 @@ prompt = ChatPromptTemplate.from_messages([
 async def traffic_estimator_agent(state: DesignState):
     clarified_requirements = state["clarified_requirements"]
     messages = prompt.format_messages(
-        clarified_requirements=clarified_requirements)
-
-    response = await llm_with_tools.ainvoke(messages)
-    messages.append(response)
-
-    iterations = 0
-    while response.tool_calls and iterations < MAX_TOOL_ITERATIONS:
-        for tool_call in response.tool_calls:
-            if tool_call["name"] == "calculator":
-                try:
-                    result = calculator.invoke(tool_call["args"])
-                except Exception as exc:  # let the model see and recover from bad calls
-                    result = f"Calculator error: {exc}"
-            else:
-                result = f"Unknown tool: {tool_call['name']}"
-            messages.append(ToolMessage(
-                content=str(result), tool_call_id=tool_call["id"]))
-        response = await llm_with_tools.ainvoke(messages)
-        messages.append(response)
-        iterations += 1
-
-    hit_iteration_cap = iterations >= MAX_TOOL_ITERATIONS and bool(
-        response.tool_calls)
-
-    if hit_iteration_cap:
-        # The last AIMessage still has unanswered tool_calls. Every provider
-        # requires a ToolMessage for each pending tool_call_id before the
-        # message list can be sent again - satisfy that contract first.
-        for tool_call in response.tool_calls:
-            messages.append(ToolMessage(
-                content="Skipped: tool iteration limit reached.",
-                tool_call_id=tool_call["id"],
-            ))
-        messages.append(HumanMessage(
-            content="You now have all the numbers you need. "
-            "Produce the final traffic estimate as structured output."
-        ))
-
-    result = await llm_with_structure.ainvoke(messages)
-
-    if hit_iteration_cap:
-        return Command(
-            goto="supervisor",
-            update={
-                "errors": [make_agent_error(
-                    node="traffic_estimator_agent",
-                    error_type="max_tool_iterations_exceeded",
-                    message=(
-                        f"Hit {MAX_TOOL_ITERATIONS} tool iterations before "
-                        "the model stopped requesting tools"
-                    ),
-                    attempt_count=iterations,
-                )],
-                "traffic_estimates": result,
-            },
-        )
+        clarified_requirements=clarified_requirements
+    )
+    #NOTE: this is what model decides
+    inputs = await invoke_structured(llm,TrafficInputs,messages)
 
     return Command(
         goto="supervisor",
-        update={"traffic_estimates": result},
+        update={"traffic_estimates": build_estimate(inputs)},
     )
+
+#FIXED
+#The calculator result was never used directly
+#it was slow taking 3-5 llm calls per run , reasoning made it 12 calls and then 502
