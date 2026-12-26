@@ -1,62 +1,48 @@
 from typing import Literal
-from pydantic import BaseModel, Field, field_validator, model_validator
+
+from pydantic import BaseModel, Field, field_validator
 
 from app.schema._validators import _reject_blank_or_placeholder
 
 
-class StorageBucket(BaseModel):
-    name: str = Field(
-        min_length=1,
-        description="e.g. \"user-uploads\", \"video-originals\"")
-    content_type: str = Field(
-        min_length=1,
-        description="e.g. \"images\", \"video\", \"documents\"")
-    storage_class: str = Field(
-        min_length=1,
-        description="e.g. \"S3 Standard\", \"S3 Glacier for archival\"")
-    access_pattern: str = Field(
-        min_length=1,
-        description="e.g. \"write-once, read-many\"")
-    lifecycle_policy: str = Field(
-        min_length=1,
-        description="e.g. \"move to cold storage after 90 days\"")
+class BucketInput(BaseModel):
+    # e.g. "post-photos"
+    name: str = Field(min_length=1, max_length=60)
+    # e.g. "photos attached to posts"
+    content_type: str = Field(min_length=1, max_length=150)
+    written_by: Literal["users", "system"]
+    access: Literal["public", "private"]
+    old_files: Literal["still opened", "rarely opened", "almost never opened"]
+    keep: Literal["forever", "1 year", "30 days"]
 
-    _check_name = field_validator("name")(_reject_blank_or_placeholder)
-    _check_content_type = field_validator(
-        "content_type")(_reject_blank_or_placeholder)
-    _check_storage_class = field_validator(
-        "storage_class")(_reject_blank_or_placeholder)
-    _check_access_pattern = field_validator(
-        "access_pattern")(_reject_blank_or_placeholder)
-    _check_lifecycle_policy = field_validator(
-        "lifecycle_policy")(_reject_blank_or_placeholder)
+    _check_text = field_validator(
+        "name", "content_type")(_reject_blank_or_placeholder)
+
+
+class StorageInputs(BaseModel):
+    """What the model decides. It does no math."""
+    reasoning: str = Field(min_length=1, max_length=500)
+    storage_provider: Literal["AWS S3", "Google Cloud Storage", "Azure Blob Storage"]
+    confidence: Literal["high", "low"]
+    # Empty when the product stores no files.
+    buckets: list[BucketInput] = Field(max_length=6)
+
+    _check_text = field_validator("reasoning")(_reject_blank_or_placeholder)
+
+
+class StorageBucket(BaseModel):
+    name: str
+    content_type: str
+    storage_class: str
+    access_pattern: str
+    lifecycle_policy: str
 
 
 class StorageDesign(BaseModel):
+    """What the rest of the graph uses. Built in Python."""
     needed: bool
-    storage_provider: str = Field(
-        min_length=1,
-        description="e.g. \"AWS S3\", \"Google Cloud Storage\"")
-    buckets: list[StorageBucket] = Field(max_length=8)
+    storage_provider: str
+    buckets: list[StorageBucket]
     total_estimated_storage_tb_year: float = Field(ge=0)
-    reasoning: str = Field(min_length=1)
+    reasoning: str
     confidence: Literal["high", "low"]
-
-    _check_storage_provider = field_validator(
-        "storage_provider")(_reject_blank_or_placeholder)
-    _check_reasoning = field_validator(
-        "reasoning")(_reject_blank_or_placeholder)
-
-    @model_validator(mode="after")
-    def _needed_implies_real_design(self):
-        if self.needed and not self.buckets:
-            raise ValueError(
-                "needed=true but buckets is empty — design at least one "
-                "bucket, or set needed=false if no storage is actually required"
-            )
-        if self.needed and self.total_estimated_storage_tb_year <= 0:
-            raise ValueError(
-                "needed=true but total_estimated_storage_tb_year is 0 — "
-                "compute a real estimate with the calculator tool"
-            )
-        return self
