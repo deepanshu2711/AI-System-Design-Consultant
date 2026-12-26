@@ -13,8 +13,8 @@ CAPACITY_STAGE = {
 
 INFRA_STAGE = {
     "cache_design": "cache_expert_agent",
-#    "queue_expert": "queue_expert_agent",
-#    "api_design": "api_designer_agent"
+    "queue_expert": "queue_expert_agent",
+    "api_design": "api_designer_agent"
 }
 
 MEDIA_STAGE = {

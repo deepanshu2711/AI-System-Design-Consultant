@@ -1,124 +1,154 @@
-from langchain_core.messages import HumanMessage, ToolMessage
-from langchain_core.output_parsers import PydanticOutputParser
+import math
+
+from langchain_core.messages import HumanMessage
 from langchain_core.prompts import ChatPromptTemplate
 from langgraph.types import Command
 
 from app.prompts.queue_expert.v1 import QUEUE_EXPERT_SYSTEM_PROMPT
-from app.schema.queue import QueueDesign
-from app.schema.error import make_agent_error
+from app.schema.queue import QueueDesign, QueueInputs, QueueTopic, TopicInput
+from app.schema.traffic import TrafficEstimate
 from app.state.desgin_state import DesignState
-
-from app.tools.calculator import calculator
-from app.utils.constants import MAX_TOOL_ITERATIONS
 from app.utils.error_handling import catch_agent_errors
-from app.utils.llm_factory import llm, build_llm
+from app.utils.invoke_strucutred import invoke_structured
+from app.utils.llm_factory import build_llm
 from app.utils.review_feedback import revision_notice
+from app.utils.table_summary import table_summary
 from app.utils.timing import timed_node
 
+# What the model's words mean in numbers.
+SHARE = {"rarely": 0.01, "sometimes": 0.1, "often": 0.5, "always": 1.0}
+MESSAGES = {"one": 1, "few": 5, "many": 200}
+SECONDS = {"fast": 0.01, "normal": 0.1, "slow": 3, "very slow": 60}
 
-format_instructions = PydanticOutputParser(
-    pydantic_object=QueueDesign).get_format_instructions()
-llm_with_tools = llm.bind_tools([calculator])
-llm_structured = build_llm(
-    num_ctx=16384, num_predict=6144, timeout=360, repeat_penalty=1.4)
-llm_with_structure = llm_structured.with_structured_output(QueueDesign)
+KAFKA_ABOVE_MSGS = 20_000  # per second, above this one RabbitMQ node struggles
+TARGET_UTILIZATION = 0.7   # leave 30% headroom on every worker
+MIN_WORKERS = 2            # one worker is a single point of failure
+OUTAGE_SECONDS = 600       # size the backlog for a 10 minute outage
 
+llm = build_llm(num_predict=2048, timeout=600, repeat_penalty=1.1)
 
 prompt = ChatPromptTemplate.from_messages([
     ("system", QUEUE_EXPERT_SYSTEM_PROMPT),
     ("human",
      "Clarified requirements:\n{clarified_requirements}\n\n"
      "Traffic estimates:\n{traffic_estimates}\n\n"
-     "Database design:\n{database_design}\n\n"
-     "Design the queue/messaging layer, using the calculator tool to estimate "
-     "throughput. You have at most {max_tool_iterations} rounds of calculator "
-     "calls — plan accordingly.\n\n"
-     "Your final answer will be captured as structured output matching this "
-     "schema, so make sure your reasoning covers every one of these fields "
-     "before you stop calling tools:\n\n{format_instructions}\n\n"
-     "Do not output this JSON yourself — just state the design clearly in "
-     "your reasoning once you're done, then stop calling tools."),
-]).partial(
-    format_instructions=format_instructions,
-    max_tool_iterations=MAX_TOOL_ITERATIONS,
-)
+     "Database tables:\n{tables}\n\n"
+     "Design the background work."),
+])
+
+
+def _peak_rate(topic: TopicInput, traffic: TrafficEstimate) -> float:
+    """Messages per second at peak."""
+    read, write = (int(n) / 100 for n in traffic.read_write_ratio.split(":"))
+    requests = traffic.peak_rps * (read if topic.trigger == "read" else write)
+    return requests * SHARE[topic.how_often] * MESSAGES[topic.fan_out]
+
+
+def _workers(topic: TopicInput, rate: float) -> int:
+    return max(MIN_WORKERS, math.ceil(rate * SECONDS[topic.work] / TARGET_UTILIZATION))
+
+
+def _build_topic(topic: TopicInput) -> QueueTopic:
+    if topic.delivery_guarantee == "at-least-once":
+        retry = "5 retries with exponential backoff, then dead-letter"
+        dead_letter = f"Move to {topic.name}-dlq and alert when it is not empty"
+        note = " Messages can arrive twice, so the consumer must skip ids it has already handled."
+    else:
+        retry = "No retries"
+        dead_letter = "None, a lost message is acceptable here"
+        note = ""
+
+    return QueueTopic(
+        name=topic.name,
+        producer=topic.producer,
+        consumer=topic.consumer,
+        message_schema=topic.message_schema,
+        delivery_guarantee=topic.delivery_guarantee,
+        ordering_requirement=topic.ordering_requirement,
+        retry_policy=retry,
+        dead_letter_strategy=dead_letter,
+        reasoning=topic.reasoning + note,
+    )
+
+
+def build_queue(inputs: QueueInputs, traffic: TrafficEstimate) -> QueueDesign:
+    # Drop repeated topics, they would be counted twice.
+    topics = list({t.name.strip().lower(): t for t in inputs.topics}.values())
+
+    if not topics:
+        return QueueDesign(
+            broker_type="none",
+            broker_engine="no queue",
+            reasoning=inputs.reasoning,
+            confidence=inputs.confidence,
+            backpressure_strategy="not needed",
+            scaling_strategy="not needed",
+            estimated_throughput_msgs_per_sec=0,
+            estimated_queue_depth_notes="No queue",
+            sample_flow="No background work",
+            topics=[],
+        )
+
+    rates = [_peak_rate(t, traffic) for t in topics]
+    peak = sum(rates)
+    workers = ", ".join(
+        f"{t.name} {_workers(t, rate):,}" for t, rate in zip(topics, rates))
+
+    use_kafka = inputs.needs_replay or peak > KAFKA_ABOVE_MSGS
+    why = ("messages must be replayed or shared" if inputs.needs_replay
+           else f"peak is above {KAFKA_ABOVE_MSGS:,} messages per second" if use_kafka
+           else "the load is small enough for a simple queue")
+
+    first = topics[0]
+    return QueueDesign(
+        broker_type="log-based-streaming" if use_kafka else "message-queue",
+        broker_engine="Kafka" if use_kafka else "RabbitMQ",
+        reasoning=(
+            f"{inputs.reasoning} About {peak:,.2f} messages per second at peak. "
+            f"Broker chosen because {why}."
+        ),
+        confidence=inputs.confidence,
+        backpressure_strategy=(
+            "messages wait in the queue and more workers start when the backlog grows"),
+        scaling_strategy=f"workers needed at peak: {workers}",
+        estimated_throughput_msgs_per_sec=round(peak, 2),
+        estimated_queue_depth_notes=(
+            f"Close to empty normally. If workers stop for {OUTAGE_SECONDS // 60} "
+            f"minutes at peak, up to {peak * OUTAGE_SECONDS:,.0f} messages wait."
+        ),
+        sample_flow=f"{first.producer} -> {first.name} -> {first.consumer}",
+        topics=[_build_topic(t) for t in topics],
+    )
 
 
 @timed_node("queue_expert_agent")
 @catch_agent_errors("queue_expert_agent")
 async def queue_expert_agent(state: DesignState):
-    clarified_requirements = state.get('clarified_requirements')
-    traffic_estimates = state.get('traffic_estimates')
-    database_design = state.get('database_design')
+    # The supervisor only routes here once all of these exist.
+    requirements = state["clarified_requirements"]
+    traffic = state["traffic_estimates"]
+    database = state["database_design"]
+    assert requirements is not None and traffic is not None and database is not None
 
     messages = prompt.format_messages(
-        clarified_requirements=clarified_requirements,
-        traffic_estimates=traffic_estimates or 'Not available',
-        database_design=database_design
-        or 'Not available — reason generically about likely async needs.',
+        clarified_requirements=requirements,
+        traffic_estimates=traffic,
+        tables=table_summary(database),
     )
 
-    if notice := revision_notice(state, "queue_expert_agent"):
-        messages.append(notice)
+    # On a review round, show the model the design it is being asked to fix.
+    previous = state.get("queue_expert")
+    notice = revision_notice(state, "queue_expert_agent")
+    if previous and notice:
+        messages += [
+            HumanMessage(f"Your previous design:\n{previous.model_dump_json()}"),
+            notice,
+        ]
 
-    response = await llm_with_tools.ainvoke(messages)
-    messages.append(response)
-
-    iterations = 0
-
-    while response.tool_calls and iterations < MAX_TOOL_ITERATIONS:
-        for tool_call in response.tool_calls:
-            if tool_call['name'] == 'calculator':
-                try:
-                    result = calculator.invoke(tool_call['args'])
-                except Exception as exc:  # let the model see and recover from bad calls
-                    result = f"Calculator error: {exc}"
-            else:
-                result = f"Unknown tool: {tool_call['name']}"
-            messages.append(ToolMessage(
-                content=str(result), tool_call_id=tool_call["id"]))
-
-        response = await llm_with_tools.ainvoke(messages)
-        messages.append(response)
-        iterations += 1
-
-    hit_iteration_cap = iterations >= MAX_TOOL_ITERATIONS and bool(
-        response.tool_calls)
-
-    if hit_iteration_cap:
-        # The last AIMessage still has unanswered tool_calls. Every provider
-        # requires a ToolMessage for each pending tool_call_id before the
-        # message list can be sent again - satisfy that contract first.
-        for tool_call in response.tool_calls:
-            messages.append(ToolMessage(
-                content="Skipped: tool iteration limit reached.",
-                tool_call_id=tool_call["id"],
-            ))
-        messages.append(HumanMessage(
-            content="You now have all the numbers you need. "
-            "Produce the final queue design as structured output."
-        ))
-
-    result = await llm_with_structure.ainvoke(messages)
-
-    if hit_iteration_cap:
-        return Command(
-            goto="supervisor",
-            update={
-                "errors": [make_agent_error(
-                    node="queue_expert_agent",
-                    error_type="max_tool_iterations_exceeded",
-                    message=(
-                        f"Hit {MAX_TOOL_ITERATIONS} tool iterations before "
-                        "the model stopped requesting tools"
-                    ),
-                    attempt_count=iterations,
-                )],
-                "queue_expert": result,
-            },
-        )
+    # NOTE: the model picks the background work, build_queue does the math
+    inputs = await invoke_structured(llm, QueueInputs, messages)
 
     return Command(
         goto="supervisor",
-        update={"queue_expert": result}
+        update={"queue_expert": build_queue(inputs, traffic)},
     )
