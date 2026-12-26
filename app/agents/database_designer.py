@@ -4,119 +4,144 @@ from langchain_core.prompts import ChatPromptTemplate
 from langgraph.types import Command
 
 from app.prompts.database_designer.v1 import DATABASE_DESIGNER_SYSTEM_PROMPT
-from app.schema.database import DatabaseDesign
+from app.schema.database import DatabaseDesign, DatabaseInputs, Table, TableInput
 from app.schema.error import make_agent_error
+from app.schema.traffic import TrafficEstimate
 from app.state.desgin_state import DesignState
 
 from app.tools.calculator import calculator
 from app.utils.error_handling import catch_agent_errors
+from app.utils.invoke_strucutred import invoke_structured
 from app.utils.llm_factory import llm, build_llm
 from app.utils.review_feedback import revision_notice
 from app.utils.timing import timed_node
 from app.utils.constants import MAX_TOOL_ITERATIONS
 
 
-format_instructions = PydanticOutputParser(
-    pydantic_object=DatabaseDesign).get_format_instructions()
-llm_with_tool = llm.bind_tools([calculator])
-llm_structured = build_llm(
-    num_ctx=16384, num_predict=6144, timeout=360)
-llm_with_structure = llm_structured.with_structured_output(DatabaseDesign)
+PARTITION_ABOVE_ROWS = 100_000_000
 
+llm = build_llm(num_ctx=16384, num_predict=6144, timeout=360, repeat_penalty=1.1)
 
 prompt = ChatPromptTemplate.from_messages([
     ("system", DATABASE_DESIGNER_SYSTEM_PROMPT),
     ("human",
      "Clarified requirements:\n{clarified_requirements}\n\n"
      "Traffic estimates:\n{traffic_estimates}\n\n"
-     "Design the database schema, using the calculator tool to estimate row "
-     "counts per table where relevant. You have at most {max_tool_iterations} "
-     "rounds of calculator calls — plan accordingly.\n\n"
-     "Include all tables, relationships, and sample queries.\n\n"
-     "Your final answer will be captured as structured output matching this "
-     "schema, so make sure your reasoning covers every one of these fields "
-     "before you stop calling tools:\n\n{format_instructions}\n\n"
-     "Do not output this JSON yourself — just state the design clearly in "
-     "your reasoning once you're done, then stop calling tools."),
-]).partial(
-    format_instructions=format_instructions,
-    max_tool_iterations=MAX_TOOL_ITERATIONS,
-)
+     "Design the database."),
+])
 
+
+def _key(name: str) -> str:
+    """Same key for "Message", "messages" and "Messages"."""
+    key = name.strip().lower().replace("_", "")
+    if key.endswith("ies"):
+        key = key[:-3] + "y"
+    return key.rstrip("es") or key
+
+
+def _unique(items: list) -> list:
+    """Drop repeated names, keeping the first one."""
+    seen = {}
+    for item in items:
+        seen.setdefault(item.name.strip().lower(), item)
+    return list(seen.values())
+
+
+def _short(n: float) -> str:
+    for size, unit in ((1e12, "T"), (1e9, "B"), (1e6, "M"), (1e3, "K")):
+        if n >= size:
+            return f"{n / size:.3g}{unit}"
+    return f"{n:.0f}"
+
+
+def _row_count(table: TableInput, traffic: TrafficEstimate) -> tuple[float, str]:
+    if table.rows_basis == "per_user":
+        rows = traffic.mau * table.rows
+        return rows, f"~{_short(rows)} rows, grows with users"
+    if table.rows_basis == "per_user_per_day":
+        rows = traffic.dau * table.rows * 365
+    else:
+        rows = table.rows * 12
+    return rows, f"~{_short(rows)} rows/year"
+
+
+def build_design(inputs: DatabaseInputs, traffic: TrafficEstimate) -> DatabaseDesign:
+    tables: list[Table] = []
+    partitions: list[str] = []
+    dropped = False  # something pointed at a table or column that doesn't exist
+
+    for t in _unique(inputs.tables):
+        columns = _unique(t.columns)
+        names = {c.name.strip().lower() for c in columns}
+
+        indexes = [i for i in _unique(t.indexes)
+                   if all(c.strip().lower() in names for c in i.columns)]
+        dropped |= len(indexes) < len(_unique(t.indexes))
+
+        rows, row_text = _row_count(t, traffic)
+        if rows > PARTITION_ABOVE_ROWS:
+            if t.partition_key.strip().lower() in names:
+                partitions.append(f"{t.name} by {t.partition_key} ({row_text})")
+            else:
+                partitions.append(f"{t.name}, key still to be chosen ({row_text})")
+                dropped = True
+
+        tables.append(Table(
+            name=t.name, columns=columns, indexes=indexes,
+            description=t.description, estimated_row_count=row_text))
+
+    # Fix near-misses like "Message" vs "messages", drop unknown tables.
+    by_key = {_key(t.name): t.name for t in tables}
+    relationships = []
+    for r in inputs.relationships:
+        from_table = by_key.get(_key(r.from_table))
+        to_table = by_key.get(_key(r.to_table))
+        if from_table and to_table:
+            relationships.append(r.model_copy(
+                update={"from_table": from_table, "to_table": to_table}))
+        else:
+            dropped = True
+
+    limit = _short(PARTITION_ABOVE_ROWS)
+    return DatabaseDesign(
+        database_type=inputs.database_type,
+        reasoning=inputs.reasoning,
+        confidence="low" if dropped else inputs.confidence,
+        partitioning_strategy=(
+            f"Partition tables above {limit} rows: {'; '.join(partitions)}."
+            if partitions else
+            f"Not needed yet, no table passes {limit} rows in the first year."
+        ),
+        sample_queries=inputs.sample_queries,
+        tables=tables,
+        relationships=relationships,
+    )
 
 @timed_node("database_designer_agent")
 @catch_agent_errors("database_designer_agent")
 async def database_designer_agent(state: DesignState):
-    clarified_requirements = state.get('clarified_requirements')
-    traffic_estimates = state.get('traffic_estimates')
+    requirements = state.get('clarified_requirements')
+    traffic = state.get('traffic_estimates')
+    assert requirements is not None and traffic is not None
 
     messages = prompt.format_messages(
-        clarified_requirements=clarified_requirements,
-        traffic_estimates=traffic_estimates
-        or 'Not available — estimate row growth conservatively from requirements alone.',
+        clarified_requirements=requirements,
+        traffic_estimates=traffic,
     )
 
-    if notice := revision_notice(state, "database_designer_agent"):
-        messages.append(notice)
+    # On a review round, show the model the design it is being asked to fix.
+    previous = state['database_design']
+    notice = revision_notice(state,"database_designer_agent") 
 
-    response = await llm_with_tool.ainvoke(messages)
-    messages.append(response)
+    if previous and notice:
+        messages += [
+            HumanMessage(f"Your previous design:\n{previous.model_dump_json()}"),
+            notice,
+        ]
 
-    iterations = 0
-
-    while response.tool_calls and iterations < MAX_TOOL_ITERATIONS:
-        for tool_call in response.tool_calls:
-            if tool_call['name'] == "calculator":
-                try:
-                    result = calculator.invoke(tool_call['args'])
-                except Exception as exc:  # let the model see and recover from bad calls
-                    result = f"Calculator error: {exc}"
-            else:
-                result = f"Unknown tool: {tool_call['name']}"
-            messages.append(ToolMessage(
-                content=str(result), tool_call_id=tool_call['id']))
-
-        response = await llm_with_tool.ainvoke(messages)
-        messages.append(response)
-        iterations += 1
-
-    hit_iteration_cap = iterations >= MAX_TOOL_ITERATIONS and bool(
-        response.tool_calls)
-
-    if hit_iteration_cap:
-        # The last AIMessage still has unanswered tool_calls. Every provider
-        # requires a ToolMessage for each pending tool_call_id before the
-        # message list can be sent again - satisfy that contract first.
-        for tool_call in response.tool_calls:
-            messages.append(ToolMessage(
-                content="Skipped: tool iteration limit reached.",
-                tool_call_id=tool_call["id"],
-            ))
-        messages.append(HumanMessage(
-            content="You now have all the numbers you need. "
-            "Produce the final database design as structured output."
-        ))
-
-    result = await llm_with_structure.ainvoke(messages)
-
-    if hit_iteration_cap:
-        return Command(
-            goto="supervisor",
-            update={
-                "errors": [make_agent_error(
-                    node="database_designer_agent",
-                    error_type="max_tool_iterations_exceeded",
-                    message=(
-                        f"Hit {MAX_TOOL_ITERATIONS} tool iterations before "
-                        "the model stopped requesting tools"
-                    ),
-                    attempt_count=iterations,
-                )],
-                "database_design": result,
-            },
-        )
-
+    # NOTE: the model designs the tables, build_design does the math and checks names
+    inputs = await invoke_structured(llm, DatabaseInputs, messages)
     return Command(
         goto="supervisor",
-        update={"database_design": result}
+        update={"database_design": build_design(inputs, traffic)},
     )
