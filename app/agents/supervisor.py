@@ -66,23 +66,23 @@ async def supervisor(state: DesignState):
     infra_command = _fanout_if_healthy(state, INFRA_STAGE)
     if infra_command is not None:
         return infra_command
-    #
-    # requirements = state.get('clarified_requirements')
-    # needs_media = getattr(requirements, 'involves_media_content', False)
-    #
-    # media_command = _fanout_if_healthy(state, MEDIA_STAGE)
-    # if media_command is not None and needs_media:
-    #     return media_command
-    #
-    # if not state['microservice_design']:
-    #     return _route_if_healthy(state, "microservice_expert_agent")
-    #
-    # review_feedback = state.get('review_feedback')
-    # review_iterations = state.get('review_iterations', 0)
-    # review_settled = review_feedback is not None and (
-    #     review_feedback.approved or review_iterations >= MAX_REVIEW_ITERATIONS
-    # )
-    # if not review_settled:
-    #     return _route_if_healthy(state, "architecture_review_cycle")
+
+    if state['clarified_requirements'].involves_media_content:
+        media_command = _fanout_if_healthy(state, MEDIA_STAGE)
+        if media_command is not None:
+            return media_command
+
+    if not state['microservice_design']:
+        return _route_if_healthy(state, "microservice_expert_agent")
+    
+    review_feedback = state.get('review_feedback')
+    review_iterations = state.get('review_iterations') or 0
+
+    if review_feedback is None or not (
+        review_feedback.approved or review_iterations >= MAX_REVIEW_ITERATIONS
+    ):
+        return Command(goto="architecture_review_cycle")
 
     return Command(goto=END)
+
+

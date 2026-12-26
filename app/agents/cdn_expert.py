@@ -1,6 +1,8 @@
 from langchain_core.prompts import ChatPromptTemplate
 from langgraph.types import Command
 
+from langchain_core.messages import HumanMessage
+from app.utils.review_feedback import revision_notice
 from app.prompts.cdn_expert.v1 import CDN_EXPERT_SYSTEM_PROMPT
 from app.schema.capacity import CapacityPlan
 from app.schema.cdn import CdnContentInput, CdnDesign, CdnInputs
@@ -113,6 +115,15 @@ async def cdn_expert_agent(state: DesignState):
         clarified_requirements=requirements,
         tables=table_summary(database),
     )
+    # On a review round, show the model the design it is being asked to fix.
+    previous = state.get("cdn_design")
+    notice = revision_notice(state, "cdn_expert_agent")
+    if previous and notice:
+        messages += [
+            HumanMessage(f"Your previous design:\n{previous.model_dump_json()}"),
+            notice,
+        ]
+
     # NOTE: the model picks the files, build_cdn does the math
     inputs = await invoke_structured(llm, CdnInputs, messages)
 
