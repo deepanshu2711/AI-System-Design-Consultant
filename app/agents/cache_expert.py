@@ -1,124 +1,137 @@
-from langchain_core.messages import HumanMessage, ToolMessage
-from langchain_core.output_parsers import PydanticOutputParser
+from langchain_core.messages import HumanMessage
 from langchain_core.prompts import ChatPromptTemplate
 from langgraph.types import Command
 
 from app.prompts.cache_expert.v1 import CACHE_EXPERT_SYSTEM_PROMPT
-from app.schema.cache import CacheDesign
-from app.schema.error import make_agent_error
+from app.schema.cache import CacheDesign, CachedItem, CacheInputs
+from app.schema.database import DatabaseDesign
+from app.schema.traffic import TrafficEstimate
 from app.state.desgin_state import DesignState
-
-from app.tools.calculator import calculator
-from app.utils.constants import MAX_TOOL_ITERATIONS
 from app.utils.error_handling import catch_agent_errors
-from app.utils.llm_factory import llm, build_llm
+from app.utils.invoke_strucutred import invoke_structured
+from app.utils.llm_factory import build_llm
 from app.utils.review_feedback import revision_notice
 from app.utils.timing import timed_node
 
+MEMORY_OVERHEAD = 1.3    # keys, pointers and fragmentation use about 30% extra
+SINGLE_NODE_MAX_GB = 25  # above this, split the cache across nodes
 
-format_instructions = PydanticOutputParser(
-    pydantic_object=CacheDesign).get_format_instructions()
-llm_with_tools = llm.bind_tools([calculator])
-llm_structured = build_llm(
-    num_ctx=16384, num_predict=6144, timeout=360, repeat_penalty=1.4)
-llm_with_structure = llm_structured.with_structured_output(CacheDesign)
-
+llm = build_llm(num_predict=2048, timeout=600, repeat_penalty=1.1)
 
 prompt = ChatPromptTemplate.from_messages([
     ("system", CACHE_EXPERT_SYSTEM_PROMPT),
     ("human",
      "Clarified requirements:\n{clarified_requirements}\n\n"
      "Traffic estimates:\n{traffic_estimates}\n\n"
-     "Database design:\n{database_design}\n\n"
-     "Design the caching layer, using the calculator tool to estimate memory "
-     "sizing. You have at most {max_tool_iterations} rounds of calculator "
-     "calls — plan accordingly.\n\n"
-     "Your final answer will be captured as structured output matching this "
-     "schema, so make sure your reasoning covers every one of these fields "
-     "before you stop calling tools:\n\n{format_instructions}\n\n"
-     "Do not output this JSON yourself — just state the design clearly in "
-     "your reasoning once you're done, then stop calling tools."),
-]).partial(
-    format_instructions=format_instructions,
-    max_tool_iterations=MAX_TOOL_ITERATIONS,
-)
+     "Database tables:\n{tables}\n\n"
+     "Design the cache."),
+])
+
+
+def _table_summary(database: DatabaseDesign) -> str:
+    """Only what the cache needs, so the prompt stays short."""
+    return "\n".join(
+        f"- {t.name} ({t.estimated_row_count}): {', '.join(c.name for c in t.columns)}"
+        for t in database.tables
+    )
+
+
+def build_cache(
+    inputs: CacheInputs, traffic: TrafficEstimate, database: DatabaseDesign
+) -> CacheDesign:
+    items = inputs.cached_items
+
+    # 1 GB = 1,000,000 KB. Assumes every key is in memory at once, the worst case.
+    total_kb = sum(
+        i.size_kb * i.keys * (traffic.dau if i.keys_basis == "per_active_user" else 1)
+        for i in items
+    )
+    memory_gb = max(0.1, round(total_kb / 1_000_000 * MEMORY_OVERHEAD, 1))
+    distributed = memory_gb > SINGLE_NODE_MAX_GB
+
+    engine = inputs.cache_engine
+    if distributed and engine == "Redis":
+        engine = "Redis Cluster"
+
+    # The overall write strategy and consistency follow from the items.
+    updates = [i.invalidation == "update on write" for i in items]
+    strategy = ("write-through" if all(updates)
+                else "mixed" if any(updates) else "cache-aside")
+
+    stale = [f"{i.name} up to {i.ttl_seconds}s old"
+             for i in items if i.invalidation == "ttl only"]
+    consistency = (f"eventual ({', '.join(stale)})" if stale
+                   else "read-after-write (every item is deleted or updated on write)")
+
+    read_share = int(traffic.read_write_ratio.split(":")[0]) / 100
+    peak_reads = traffic.peak_rps * read_share
+    db_reads = peak_reads * (100 - inputs.hit_ratio_percent) / 100
+
+    known = {t.name.strip().lower() for t in database.tables} | {"none"}
+    all_known = all(i.source_table.strip().lower() in known for i in items)
+
+    first = items[0]
+    return CacheDesign(
+        cache_type="distributed" if distributed else "single-node",
+        cache_engine=engine,
+        reasoning=(
+            f"{inputs.reasoning} Needs up to {memory_gb:,.1f} GB of memory. "
+            f"At a {inputs.hit_ratio_percent}% hit ratio, peak database reads drop "
+            f"from {peak_reads:,.0f} to {db_reads:,.0f} RPS."
+        ),
+        confidence=inputs.confidence if all_known else "low",
+        consistency_model=consistency,
+        cache_hit_ratio_target=f"{inputs.hit_ratio_percent}%",
+        hot_key_risk_notes=inputs.hot_key_risk_notes,
+        cache_aside_vs_write_through=strategy,
+        estimated_memory_gb=memory_gb,
+        sample_access_pattern=(
+            f"GET {first.cache_key_pattern} -> miss -> load from database -> "
+            f"SET with {first.ttl_seconds}s TTL"
+        ),
+        cached_items=[
+            CachedItem(
+                name=i.name,
+                source_table=i.source_table,
+                cache_key_pattern=i.cache_key_pattern,
+                ttl_seconds=i.ttl_seconds,
+                eviction_policy=inputs.eviction_policy,
+                invalidation_strategy=i.invalidation,
+                reasoning=i.reasoning,
+            )
+            for i in items
+        ],
+    )
 
 
 @timed_node("cache_expert_agent")
 @catch_agent_errors("cache_expert_agent")
 async def cache_expert_agent(state: DesignState):
-    clarified_requirements = state.get('clarified_requirements')
-    traffic_estimates = state.get('traffic_estimates')
-    database_design = state.get('database_design')
+    # The supervisor only routes here once all of these exist.
+    requirements = state["clarified_requirements"]
+    traffic = state["traffic_estimates"]
+    database = state["database_design"]
+    assert requirements is not None and traffic is not None and database is not None
 
     messages = prompt.format_messages(
-        clarified_requirements=clarified_requirements,
-        traffic_estimates=traffic_estimates or 'Not available',
-        database_design=database_design
-        or 'Not available — reason generically about likely entities.',
+        clarified_requirements=requirements,
+        traffic_estimates=traffic,
+        tables=_table_summary(database),
     )
 
-    if notice := revision_notice(state, "cache_expert_agent"):
-        messages.append(notice)
+    # On a review round, show the model the design it is being asked to fix.
+    previous = state.get("cache_design")
+    notice = revision_notice(state, "cache_expert_agent")
+    if previous and notice:
+        messages += [
+            HumanMessage(f"Your previous design:\n{previous.model_dump_json()}"),
+            notice,
+        ]
 
-    response = await llm_with_tools.ainvoke(messages)
-    messages.append(response)
-
-    iterations = 0
-
-    while response.tool_calls and iterations < MAX_TOOL_ITERATIONS:
-        for tool_call in response.tool_calls:
-            if tool_call['name'] == 'calculator':
-                try:
-                    result = calculator.invoke(tool_call['args'])
-                except Exception as exc:  # let the model see and recover from bad calls
-                    result = f"Calculator error: {exc}"
-            else:
-                result = f"Unknown tool: {tool_call['name']}"
-            messages.append(ToolMessage(
-                content=str(result), tool_call_id=tool_call["id"]))
-
-        response = await llm_with_tools.ainvoke(messages)
-        messages.append(response)
-        iterations += 1
-
-    hit_iteration_cap = iterations >= MAX_TOOL_ITERATIONS and bool(
-        response.tool_calls)
-
-    if hit_iteration_cap:
-        # The last AIMessage still has unanswered tool_calls. Every provider
-        # requires a ToolMessage for each pending tool_call_id before the
-        # message list can be sent again - satisfy that contract first.
-        for tool_call in response.tool_calls:
-            messages.append(ToolMessage(
-                content="Skipped: tool iteration limit reached.",
-                tool_call_id=tool_call["id"],
-            ))
-        messages.append(HumanMessage(
-            content="You now have all the numbers you need. "
-            "Produce the final cache design as structured output."
-        ))
-
-    result = await llm_with_structure.ainvoke(messages)
-
-    if hit_iteration_cap:
-        return Command(
-            goto="supervisor",
-            update={
-                "errors": [make_agent_error(
-                    node="cache_expert_agent",
-                    error_type="max_tool_iterations_exceeded",
-                    message=(
-                        f"Hit {MAX_TOOL_ITERATIONS} tool iterations before "
-                        "the model stopped requesting tools"
-                    ),
-                    attempt_count=iterations,
-                )],
-                "cache_design": result,
-            },
-        )
+    # NOTE: the model picks what to cache, build_cache does the math
+    inputs = await invoke_structured(llm, CacheInputs, messages)
 
     return Command(
         goto="supervisor",
-        update={"cache_design": result}
+        update={"cache_design": build_cache(inputs, traffic, database)},
     )
