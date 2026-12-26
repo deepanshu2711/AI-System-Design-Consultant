@@ -13,8 +13,8 @@ CAPACITY_STAGE = {
 
 INFRA_STAGE = {
     "cache_design": "cache_expert_agent",
-    "queue_expert": "queue_expert_agent",
-    "api_design": "api_designer_agent"
+#    "queue_expert": "queue_expert_agent",
+#    "api_design": "api_designer_agent"
 }
 
 MEDIA_STAGE = {
@@ -63,9 +63,9 @@ async def supervisor(state: DesignState):
     if capacity_command is not None:
         return capacity_command
 
-    # infra_command = _fanout_if_healthy(state, INFRA_STAGE)
-    # if infra_command is not None:
-    #     return infra_command
+    infra_command = _fanout_if_healthy(state, INFRA_STAGE)
+    if infra_command is not None:
+        return infra_command
     #
     # requirements = state.get('clarified_requirements')
     # needs_media = getattr(requirements, 'involves_media_content', False)

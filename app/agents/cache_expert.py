@@ -14,6 +14,7 @@ from app.utils.review_feedback import revision_notice
 from app.utils.timing import timed_node
 
 MEMORY_OVERHEAD = 1.3    # keys, pointers and fragmentation use about 30% extra
+VALUE_SIZE_KB = {"tiny": 0.5, "small": 2, "medium": 20, "large": 200}
 SINGLE_NODE_MAX_GB = 25  # above this, split the cache across nodes
 
 llm = build_llm(num_predict=2048, timeout=600, repeat_penalty=1.1)
@@ -43,7 +44,7 @@ def build_cache(
 
     # 1 GB = 1,000,000 KB. Assumes every key is in memory at once, the worst case.
     total_kb = sum(
-        i.size_kb * i.keys * (traffic.dau if i.keys_basis == "per_active_user" else 1)
+        VALUE_SIZE_KB[i.value_size] * i.keys * (traffic.dau if i.keys_basis == "per_active_user" else 1)
         for i in items
     )
     memory_gb = max(0.1, round(total_kb / 1_000_000 * MEMORY_OVERHEAD, 1))

@@ -19,7 +19,7 @@ class CachedItemInput(BaseModel):
     invalidation: Invalidation
     keys_basis: Literal["per_active_user", "total"]
     keys: float = Field(gt=0)
-    size_kb: float = Field(gt=0, le=10_000)
+    value_size: Literal["tiny", "small", "medium", "large"]
 
     _check_text = field_validator(
         "reasoning", "name", "cache_key_pattern")(_reject_blank_or_placeholder)

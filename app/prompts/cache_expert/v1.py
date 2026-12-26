@@ -26,8 +26,11 @@ Rules:
    - "per_active_user": keys for each daily active user. One feed per user is 1.
    - "total": popular keys shared by everyone. Copy the full number, so 1 million
      popular posts is 1000000. Count only the popular ones, not the whole table.
-8. size_kb is the size of one cached value in KILOBYTES: a session or URL is about
-   0.5, a profile about 2, a page of feed results about 20.
+8. value_size is the size of ONE cached value, not all of them together:
+   - "tiny": a session, URL or counter
+   - "small": one record, such as a profile or post
+   - "medium": a list, such as a page of feed results
+   - "large": a very big list or report
 9. eviction_policy: "LFU" when a few keys are far more popular than the rest,
    otherwise "LRU". It applies to the whole cache.
 10. cache_engine: "Redis" unless you only need plain key-value storage.
