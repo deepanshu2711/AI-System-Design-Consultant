@@ -1,44 +1,41 @@
 from typing import Literal
-from pydantic import BaseModel, Field, field_validator, model_validator
 
-from app.schema._validators import (
-    _reject_blank_or_placeholder,
-    _reject_blank_or_placeholder_items,
-)
+from pydantic import BaseModel, Field, field_validator
+
+from app.schema._validators import _reject_blank_or_placeholder
+
+
+class CdnContentInput(BaseModel):
+    # e.g. "profile photos"
+    name: str = Field(min_length=1, max_length=150)
+    changes: Literal["never", "sometimes", "often"]
+    access: Literal["public", "private"]
+    popularity: Literal["low", "medium", "high"]
+
+    _check_text = field_validator("name")(_reject_blank_or_placeholder)
+
+
+class CdnInputs(BaseModel):
+    """What the model decides. It does no math."""
+    reasoning: str = Field(min_length=1, max_length=500)
+    cdn_provider: Literal["CloudFront", "Cloudflare", "Fastly"]
+    coverage: Literal["one country", "one region", "global"]
+    # e.g. "India", or "worldwide"
+    user_location: str = Field(min_length=1, max_length=150)
+    confidence: Literal["high", "low"]
+    # Empty when nothing is worth caching at the edge.
+    content: list[CdnContentInput] = Field(max_length=6)
+
+    _check_text = field_validator(
+        "reasoning", "user_location")(_reject_blank_or_placeholder)
 
 
 class CdnDesign(BaseModel):
+    """What the rest of the graph uses. Built in Python."""
     needed: bool
-    cdn_provider: str = Field(
-        min_length=1,
-        description="e.g. \"CloudFront\", \"Cloudflare\", \"Fastly\"")
-    cached_content_types: list[str] = Field(
-        max_length=10,
-        description="e.g. [\"profile images\", \"video thumbnails\", \"static assets\"]")
-    cache_invalidation_strategy: str = Field(min_length=1)
-    edge_locations_strategy: str = Field(
-        min_length=1,
-        description="e.g. \"global, prioritize high-traffic regions\"")
-    reasoning: str = Field(min_length=1)
+    cdn_provider: str
+    cached_content_types: list[str]
+    cache_invalidation_strategy: str
+    edge_locations_strategy: str
+    reasoning: str
     confidence: Literal["high", "low"]
-
-    _check_cdn_provider = field_validator(
-        "cdn_provider")(_reject_blank_or_placeholder)
-    _check_cached_content_types = field_validator(
-        "cached_content_types")(_reject_blank_or_placeholder_items)
-    _check_cache_invalidation_strategy = field_validator(
-        "cache_invalidation_strategy")(_reject_blank_or_placeholder)
-    _check_edge_locations_strategy = field_validator(
-        "edge_locations_strategy")(_reject_blank_or_placeholder)
-    _check_reasoning = field_validator(
-        "reasoning")(_reject_blank_or_placeholder)
-
-    @model_validator(mode="after")
-    def _needed_implies_real_design(self):
-        if self.needed and not self.cached_content_types:
-            raise ValueError(
-                "needed=true but cached_content_types is empty — list at "
-                "least one content type, or set needed=false if no CDN is "
-                "actually required"
-            )
-        return self
