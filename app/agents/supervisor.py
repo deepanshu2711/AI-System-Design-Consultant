@@ -7,8 +7,8 @@ from app.utils.timing import timed_node
 
 
 CAPACITY_STAGE = {
-    "database_design": "database_designer_agent",
     "capacity_plan": "capacity_planner_agent",
+    "database_design": "database_designer_agent",
 }
 
 INFRA_STAGE = {
@@ -59,10 +59,10 @@ async def supervisor(state: DesignState):
     if not state['traffic_estimates']:
         return _route_if_healthy(state, "traffic_estimator_agent")
 
-    # capacity_command = _fanout_if_healthy(state, CAPACITY_STAGE)
-    # if capacity_command is not None:
-    #     return capacity_command
-    #
+    capacity_command = _fanout_if_healthy(state, CAPACITY_STAGE)
+    if capacity_command is not None:
+        return capacity_command
+
     # infra_command = _fanout_if_healthy(state, INFRA_STAGE)
     # if infra_command is not None:
     #     return infra_command

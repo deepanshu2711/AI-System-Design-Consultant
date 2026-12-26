@@ -1,116 +1,96 @@
+import math
 
 from langchain_core.messages import HumanMessage, ToolMessage
 from langchain_core.output_parsers import PydanticOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 from langgraph.types import Command
 
-from app.prompts.capacity_planner.v1 import CAPACITY_PLANNER_SYSTEM_PROMPT
-from app.schema.capacity import CapacityPlan
+from app.prompts.capacity_planner.v1 import CAPACITY_PLANNER_SYSTEM_PROMPT, MEDIA_RULES
+from app.schema.capacity import CapacityInputs, CapacityPlan, MediaCapacityInputs
 from app.schema.error import make_agent_error
+from app.schema.traffic import TrafficEstimate
 from app.state.desgin_state import DesignState
 from app.tools.calculator import calculator
 from app.utils.error_handling import catch_agent_errors
-from app.utils.llm_factory import llm
+from app.utils.invoke_strucutred import invoke_structured
+from app.utils.llm_factory import build_llm
 from app.utils.timing import timed_node
 from app.utils.constants import MAX_TOOL_ITERATIONS
 
+SECONDS_PER_DAY = 86_400
+TARGET_UTILIZATION = 0.7 
+MIN_NODES = 2
 
-format_instructions = PydanticOutputParser(
-    pydantic_object=CapacityPlan).get_format_instructions()
-llm_with_tools = llm.bind_tools([calculator])
-llm_structured = llm.with_structured_output(CapacityPlan)
-
+llm = build_llm(repeat_penalty=1.1)
 
 prompt = ChatPromptTemplate.from_messages([
-    ("system", CAPACITY_PLANNER_SYSTEM_PROMPT),
+    ("system", "{system_prompt}"),
     ("human",
      "Clarified requirements:\n{clarified_requirements}\n\n"
-     "Traffic estimates (if available):\n{traffic_estimates}\n\n"
-     "Produce the capacity plan, using the calculator tool for every unit "
-     "conversion step. You have at most {max_tool_iterations} rounds of "
-     "calculator calls — plan accordingly.\n\n"
-     "Remember: replication factor must be explicit, and storage must "
-     "account for media content if relevant.\n\n"
-     "Your final answer will be captured as structured output matching this "
-     "schema, so make sure your reasoning covers every one of these fields "
-     "before you stop calling tools:\n\n{format_instructions}\n\n"
-     "Do not output this JSON yourself — just state the numbers clearly in "
-     "your reasoning once you're done, then stop calling tools."),
-]).partial(
-    format_instructions=format_instructions,
-    max_tool_iterations=MAX_TOOL_ITERATIONS,
-)
+     "Traffic estimates:\n{traffic_estimates}\n\n"
+     "Choose the capacity inputs."),
+])
 
+def build_plan(inputs: CapacityInputs, traffic: TrafficEstimate) -> CapacityPlan:
+
+    write_share = int(traffic.read_write_ratio.split(":")[1]) / 100
+    writes_per_day = traffic.avg_rps * SECONDS_PER_DAY * write_share
+    data_gb = writes_per_day * traffic.avg_request_size_kb / 1_000_000
+
+    api_mbps = traffic.avg_rps * traffic.avg_response_size_kb * 0.008
+
+    media_gb = media_mbps = 0.0
+    if isinstance(inputs, MediaCapacityInputs):
+        uploads = traffic.dau * inputs.media_uploads_per_user_per_day
+        views = traffic.dau * inputs.media_views_per_user_per_day
+        media_gb = uploads * inputs.avg_media_size_mb / 1_000
+        media_mbps = views * inputs.avg_media_size_mb * 8 / SECONDS_PER_DAY
+
+    storage_gb = (data_gb + media_gb) * inputs.replication_factor
+    avg_mbps = api_mbps + media_mbps
+    peak_factor = traffic.peak_rps / traffic.avg_rps
+
+    usable_rps = inputs.rps_per_node * TARGET_UTILIZATION
+    nodes = max(MIN_NODES, math.ceil(traffic.peak_rps / usable_rps))
+    return CapacityPlan(
+        storage_per_day_gb=round(storage_gb, 4),
+        storage_per_year_tb=round(storage_gb * 365 / 1_000, 4),
+        replication_factor=inputs.replication_factor,
+        bandwidth_peak_mbps=round(avg_mbps * peak_factor, 4),
+        bandwidth_avg_mbps=round(avg_mbps, 4),
+        estimated_compute_nodes=nodes,
+        reasoning=(
+            f"Storage: ({data_gb:,.2f} GB data + {media_gb:,.2f} GB media) per day "
+            f"x {inputs.replication_factor} copies = {storage_gb:,.2f} GB per day. "
+            f"Average bandwidth: {api_mbps:,.2f} Mbps API + {media_mbps:,.2f} Mbps "
+            f"media (mostly served by the CDN). "
+            f"Servers: {traffic.peak_rps:,.2f} peak RPS at {inputs.rps_per_node} RPS "
+            f"each, {TARGET_UTILIZATION:.0%} loaded, minimum {MIN_NODES} = {nodes}. "
+            f"Assumptions: {inputs.assumptions}"
+        ),
+        confidence=inputs.confidence,
+    )
 
 @timed_node("capacity_planner_agent")
 @catch_agent_errors("capacity_planner_agent")
 async def capacity_planner_agent(state: DesignState):
-    clarified_requirements = state.get('clarified_requirements')
-    traffic_estimates = state.get('traffic_estimates')
+    requirements = state.get('clarified_requirements')
+    traffic = state.get('traffic_estimates')
 
+    assert requirements is not None and traffic is not None
+
+    has_media = requirements.involves_media_content
     messages = prompt.format_messages(
-        clarified_requirements=clarified_requirements,
-        traffic_estimates=traffic_estimates
-        or 'Not yet available — estimate conservatively from requirements alone.',
+        system_prompt=CAPACITY_PLANNER_SYSTEM_PROMPT + (MEDIA_RULES if has_media else ""),
+        clarified_requirements=requirements,
+        traffic_estimates=traffic,
     )
 
-    response = await llm_with_tools.ainvoke(messages)
-    messages.append(response)
-
-    iterations = 0
-    while response.tool_calls and iterations < MAX_TOOL_ITERATIONS:
-        for tool_call in response.tool_calls:
-            if tool_call['name'] == "calculator":
-                try:
-                    result = calculator.invoke(tool_call['args'])
-                except Exception as exc:  # let the model see and recover from bad calls
-                    result = f"Calculator error: {exc}"
-            else:
-                result = f"Unknown tool: {tool_call['name']}"
-            messages.append(ToolMessage(
-                content=str(result), tool_call_id=tool_call['id']))
-
-        response = await llm_with_tools.ainvoke(messages)
-        messages.append(response)
-        iterations += 1
-
-    hit_iteration_cap = iterations >= MAX_TOOL_ITERATIONS and bool(
-        response.tool_calls)
-
-    if hit_iteration_cap:
-        # The last AIMessage still has unanswered tool_calls. Every provider
-        # requires a ToolMessage for each pending tool_call_id before the
-        # message list can be sent again - satisfy that contract first.
-        for tool_call in response.tool_calls:
-            messages.append(ToolMessage(
-                content="Skipped: tool iteration limit reached.",
-                tool_call_id=tool_call["id"],
-            ))
-        messages.append(HumanMessage(
-            content="You now have all the numbers you need. "
-            "Produce the final capacity plan as structured output."
-        ))
-
-    result = await llm_structured.ainvoke(messages)
-
-    if hit_iteration_cap:
-        return Command(
-            goto="supervisor",
-            update={
-                "errors": [make_agent_error(
-                    node="capacity_planner_agent",
-                    error_type="max_tool_iterations_exceeded",
-                    message=(
-                        f"Hit {MAX_TOOL_ITERATIONS} tool iterations before "
-                        "the model stopped requesting tools"
-                    ),
-                    attempt_count=iterations,
-                )],
-                "capacity_plan": result,
-            },
-        )
+    inputs = await invoke_structured(
+        llm, MediaCapacityInputs if has_media else CapacityInputs, messages)
 
     return Command(
         goto="supervisor",
-        update={"capacity_plan": result}
+        update={"capacity_plan": build_plan(inputs, traffic)},
     )
+
