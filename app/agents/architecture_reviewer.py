@@ -94,7 +94,10 @@ def build_issues(inputs: ReviewInputs, state: DesignState) -> list[ReviewIssues]
     functional = state["clarified_requirements"].functional_requirements
     issues = []
 
-    missing = _pick(functional, inputs.requirements_without_endpoint)
+    # Only a problem when a user does it and nothing in the API fits.
+    missing = _pick(functional, [
+        c.number for c in inputs.requirement_checks
+        if c.started_by == "user" and c.endpoint < 1])
     if missing:
         issues.append(_issue(
             "api_designer_agent", "blocker",
@@ -143,8 +146,8 @@ async def architecture_reviewer_agent(state: DesignState):
         functional=_numbered(requirements.functional_requirements),
         non_functional="\n".join(f"- {r}" for r in requirements.non_functional_requirements),
         tables=table_summary(state["database_design"]),
-        endpoints="\n".join(
-            f"- {e.method} {e.path}: {e.description}" for e in state["api_design"].endpoints),
+        endpoints=_numbered(
+            [f"{e.method} {e.path}: {e.description}" for e in state["api_design"].endpoints]),
         stale_items=_numbered(
             [f"{i.name}, up to {i.ttl_seconds}s old" for i in _stale_items(state)]),
         lossy_jobs=_numbered(
