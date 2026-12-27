@@ -9,7 +9,8 @@ def format_response(thread_id: str, result: dict) -> dict:
         }
 
     return {
-        "status": result.get("run_status", "complete"),
+        # run_status is None on success, so a .get() default would never be used
+        "status": result.get("run_status") or "complete",
         "thread_id": thread_id,
         "state": result,
     }

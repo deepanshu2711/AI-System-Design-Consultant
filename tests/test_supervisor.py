@@ -42,6 +42,11 @@ class SupervisorFailureCircuitTests(unittest.TestCase):
 
         self.assertEqual(response["status"], "failed")
 
+    def test_successful_run_is_reported_as_complete(self):
+        response = format_response("thread-1", {"run_status": None})
+
+        self.assertEqual(response["status"], "complete")
+
 
 if __name__ == "__main__":
     unittest.main()
