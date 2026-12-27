@@ -62,15 +62,24 @@ def welcome():
 
 
 async def run_and_stream(thread_id: str, graph_input, config: dict) -> dict:
+    running = set()
     try:
         async for event in supervisor_graph.astream_events(graph_input, config, version="v2"):
             name = event.get("name")
             kind = event.get("event")
+            if name == "supervisor" and kind == "on_chain_start":
+                # The review jumps back to the supervisor without an end event,
+                # so anything still running at this point has finished.
+                for node in running:
+                    await event_bus.publish(thread_id, {"type": "node_end", "node": node})
+                running.clear()
             if name not in KNOWN_NODES:
                 continue
             if kind == "on_chain_start":
+                running.add(name)
                 await event_bus.publish(thread_id, {"type": "node_start", "node": name})
             elif kind == "on_chain_end":
+                running.discard(name)
                 await event_bus.publish(thread_id, {"type": "node_end", "node": name})
 
         snapshot = await supervisor_graph.aget_state(config)
