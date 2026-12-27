@@ -17,7 +17,6 @@ class ReviewInputs(BaseModel):
     """What the model judges. The int lists hold the numbers of the bad items."""
     reasoning: str = Field(min_length=1, max_length=500)
     requirement_checks: list[RequirementCheck] = Field(min_length=1, max_length=8)
-    requirements_without_table: list[int] = Field(max_length=8)
     items_that_must_be_fresh: list[int] = Field(max_length=6)
     jobs_that_must_not_be_lost: list[int] = Field(max_length=6)
 

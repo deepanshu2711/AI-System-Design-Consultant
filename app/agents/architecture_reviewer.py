@@ -118,13 +118,6 @@ def build_issues(inputs: ReviewInputs, state: DesignState) -> list[ReviewIssues]
             f"These jobs can be lost but matter to users: {', '.join(lost)}.",
             "Set delivery_guarantee to 'at-least-once' for them."))
 
-    # Only a warning: new tables would not reach the API, cache and services.
-    unstored = _pick(functional, inputs.requirements_without_table)
-    if unstored:
-        issues.append(_issue(
-            "database_designer_agent", "warning",
-            f"No table seems to store the data for: {'; '.join(unstored)}.",
-            "Check whether an existing table covers it, or add one."))
     return issues
 
 
