@@ -181,13 +181,21 @@ UPLOAD_ENDPOINT = _build_endpoint(EndpointInput(
 ), {})
 
 
-def build_api(inputs: ApiInputs, database: DatabaseDesign, has_media: bool) -> ApiDesign:
+def build_api(
+    inputs: ApiInputs,
+    database: DatabaseDesign,
+    has_media: bool,
+    previous: ApiDesign | None = None,
+) -> ApiDesign:
+    """On a review round, `previous` is kept and `inputs` only adds to it."""
     tables = {
         t.name.strip().lower(): {c.name.lower(): c.data_type for c in t.columns}
         for t in database.tables
     }
 
-    endpoints: dict[tuple[str, str], ApiEndpoint] = {}
+    endpoints: dict[tuple[str, str], ApiEndpoint] = {
+        (e.method, e.path): e for e in (previous.endpoints if previous else [])
+    }
     unknown_table = False
     for e in inputs.endpoints:
         table = e.source_table.strip().lower()
@@ -204,10 +212,12 @@ def build_api(inputs: ApiInputs, database: DatabaseDesign, has_media: bool) -> A
     coverage = f" Tables without their own endpoint: {', '.join(unused)}." if unused else ""
 
     has_auth = any(e.requires_auth for e in endpoints.values())
-    has_list = any(e.action == "list" for e in inputs.endpoints)
+    has_list = any(p.name == "cursor" for e in endpoints.values() for p in e.parameters)
+    is_realtime = inputs.needs_realtime or (
+        previous is not None and previous.api_style == "REST + WebSocket")
 
     return ApiDesign(
-        api_style="REST + WebSocket" if inputs.needs_realtime else "REST",
+        api_style="REST + WebSocket" if is_realtime else "REST",
         reasoning=inputs.reasoning + coverage,
         confidence="low" if unknown_table else inputs.confidence,
         base_path=BASE_PATH,
@@ -236,15 +246,21 @@ async def api_designer_agent(state: DesignState):
         tables=table_summary(database),
     )
 
-    # On a review round, show the model the endpoints it is being asked to fix.
-    previous = state.get("api_design")
+    # On a review round, the model only adds what is missing. Code keeps the rest.
     notice = revision_notice(state, "api_designer_agent")
+    previous = state.get("api_design") if notice else None
     if previous and notice:
         endpoints = "\n".join(
             f"- {e.method} {e.path} ({e.source_table or 'none'}): {e.description}"
-            # Code adds the upload endpoint, so it must not use one of the model's 10
-            for e in previous.endpoints if e != UPLOAD_ENDPOINT)
-        messages += [HumanMessage(f"Your previous endpoints:\n{endpoints}"), notice]
+            for e in previous.endpoints)
+        messages += [
+            HumanMessage(f"These endpoints already exist and will be kept:\n{endpoints}"),
+            notice,
+            HumanMessage(
+                "Return only the new endpoints that are missing, usually one or two. "
+                "Do not repeat the existing ones. In each description, say which "
+                "missing requirement the endpoint supports."),
+        ]
 
     # NOTE: the model picks the endpoints, build_api writes the contract
     inputs = await invoke_structured(llm, ApiInputs, messages)
@@ -252,7 +268,7 @@ async def api_designer_agent(state: DesignState):
     return Command(
         goto="supervisor",
         update={"api_design": build_api(
-            inputs, database, requirements.involves_media_content)},
+            inputs, database, requirements.involves_media_content, previous)},
     )
 
 
