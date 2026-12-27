@@ -169,7 +169,19 @@ def _build_endpoint(e: EndpointInput, columns: dict[str, str]) -> ApiEndpoint:
     )
 
 
-def build_api(inputs: ApiInputs, database: DatabaseDesign) -> ApiDesign:
+# Files go straight to storage, so every media product needs this endpoint.
+UPLOAD_ENDPOINT = _build_endpoint(EndpointInput(
+    description="Get a signed link to upload a photo, video or file before sharing it",
+    action="action",
+    path="/uploads",
+    source_table="none",
+    access="logged in",
+    input_fields=["file_name", "content_type"],
+    output_fields=["upload_url", "file_url"],
+), {})
+
+
+def build_api(inputs: ApiInputs, database: DatabaseDesign, has_media: bool) -> ApiDesign:
     tables = {
         t.name.strip().lower(): {c.name.lower(): c.data_type for c in t.columns}
         for t in database.tables
@@ -182,6 +194,10 @@ def build_api(inputs: ApiInputs, database: DatabaseDesign) -> ApiDesign:
         unknown_table |= table not in tables and table != "none"
         endpoint = _build_endpoint(e, tables.get(table, {}))
         endpoints.setdefault((endpoint.method, endpoint.path), endpoint)
+
+    if has_media and not any(
+            method == "POST" and "upload" in path.lower() for method, path in endpoints):
+        endpoints[(UPLOAD_ENDPOINT.method, UPLOAD_ENDPOINT.path)] = UPLOAD_ENDPOINT
 
     used = {(e.source_table or "").strip().lower() for e in endpoints.values()}
     unused = [t.name for t in database.tables if t.name.strip().lower() not in used]
@@ -226,7 +242,8 @@ async def api_designer_agent(state: DesignState):
     if previous and notice:
         endpoints = "\n".join(
             f"- {e.method} {e.path} ({e.source_table or 'none'}): {e.description}"
-            for e in previous.endpoints)
+            # Code adds the upload endpoint, so it must not use one of the model's 10
+            for e in previous.endpoints if e != UPLOAD_ENDPOINT)
         messages += [HumanMessage(f"Your previous endpoints:\n{endpoints}"), notice]
 
     # NOTE: the model picks the endpoints, build_api writes the contract
@@ -234,7 +251,8 @@ async def api_designer_agent(state: DesignState):
 
     return Command(
         goto="supervisor",
-        update={"api_design": build_api(inputs, database)},
+        update={"api_design": build_api(
+            inputs, database, requirements.involves_media_content)},
     )
 
 
