@@ -1,0 +1,694 @@
+{
+  "case": "url_shortener",
+  "seconds": 129,
+  "crash": null,
+  "checks": {
+    "did not crash": true,
+    "has clarified_requirements": true,
+    "has traffic_estimates": true,
+    "has capacity_plan": true,
+    "has database_design": true,
+    "has cache_design": true,
+    "has queue_expert": true,
+    "has api_design": true,
+    "has microservice_design": true,
+    "has review_feedback": true,
+    "no agent errors": true,
+    "media detected correctly": true,
+    "DAU matches the answer": false,
+    "average RPS is realistic": true,
+    "every table has an owner": true,
+    "sections agree with each other": true,
+    "reviewer approved": true
+  },
+  "check_score": 94,
+  "design": {
+    "user_query": "Design a URL shortener like Bitly",
+    "clarified_requirements": {
+      "functional_requirements": [
+        "Users can submit a long URL and receive a shortened URL",
+        "Users can be redirected to the original URL when visiting the short link",
+        "Users can optionally set a custom alias for their short URL",
+        "Users can set an expiration date for a short URL",
+        "System must track basic click analytics per short URL",
+        "System must handle vanity URL creation and redirection",
+        "System must integrate with popular social media platforms for sharing",
+        "System must provide API endpoints for third-party integrations"
+      ],
+      "non_functional_requirements": [
+        "Redirect latency must be under 100ms at p99",
+        "System must be highly available (short links must resolve even during partial outages)",
+        "Short URL generation must avoid collisions at scale",
+        "System must scale to handle read-heavy traffic (redirects far outnumber creations)",
+        "System must support internationalized domain names (IDN) in short URLs",
+        "System must ensure data privacy and security for user-generated content"
+      ],
+      "assumed_scale": "100 million new short URLs created per month, 10 billion redirects per month",
+      "explicit_assumptions": [
+        "Assuming no user authentication required to create short URLs",
+        "Assuming links do not expire by default unless explicitly set",
+        "Assuming single-region deployment is acceptable for v1",
+        "Assuming no custom domain support in this version",
+        "Assuming the system will have a robust caching mechanism to manage high traffic",
+        "Assuming the system will use standard HTTP/HTTPS protocols for redirection"
+      ],
+      "involves_media_content": false
+    },
+    "user_clarifications": {
+      "How many users do you expect?": "100 million monthly users, 10 million daily users",
+      "How much traffic?": "10 billion redirects per month, very read-heavy",
+      "What is out of scope?": "Custom domains and billing"
+    },
+    "clarification_rounds": null,
+    "pending_questions": null,
+    "traffic_estimates": {
+      "dau": 5000000,
+      "mau": 20000000,
+      "peak_rps": 15432.0988,
+      "avg_rps": 3858.0247,
+      "read_write_ratio": "70:30",
+      "avg_request_size_kb": 8.0,
+      "avg_response_size_kb": 6.0,
+      "reasoning": "10,000,000,000 requests per month = 3,858.02 average RPS. Peak is 4x average = 15,432.10 RPS. Assumptions: [No assumptions made about missing values; using provided numbers]"
+    },
+    "capacity_plan": {
+      "storage_per_day_gb": 2400.0,
+      "storage_per_year_tb": 876.0,
+      "replication_factor": 3,
+      "bandwidth_peak_mbps": 740.7407,
+      "bandwidth_avg_mbps": 185.1852,
+      "estimated_compute_nodes": 32,
+      "reasoning": "Storage: (800.00 GB data + 0.00 GB media) per day x 3 copies = 2,400.00 GB per day. Average bandwidth: 185.19 Mbps API + 0.00 Mbps media (mostly served by the CDN). Servers: 15,432.10 peak RPS at 700 RPS each, 70% loaded, minimum 2 = 32. Assumptions: Assuming no user authentication required to create short URLs, assuming no custom domain support in this version, and assuming a robust caching mechanism to manage high traffic.",
+      "confidence": "high"
+    },
+    "database_design": {
+      "database_type": "PostgreSQL",
+      "reasoning": "The system requires handling millions of short URL creations and redirects daily with low latency and high availability. PostgreSQL is chosen due to its strong transactional capabilities and wide range of features suitable for complex queries and joins needed for analytics.",
+      "confidence": "high",
+      "partitioning_strategy": "Partition tables above 100M rows: ShortUrls by id (~7.04T rows/year); Clicks by short_url_id (~1.2B rows/year).",
+      "sample_queries": [
+        "SELECT COUNT(*) FROM ShortUrls WHERE expiration_date > NOW();",
+        "SELECT * FROM Clicks JOIN ShortUrls ON Clicks.short_url_id = ShortUrls.id WHERE ShortUrls.original_url LIKE 'http%';",
+        "INSERT INTO Clicks (short_url_id) VALUES ((SELECT id FROM ShortUrls));",
+        "UPDATE ShortUrls SET alias='custom_alias' WHERE id=(SELECT id FROM ShortUrls LIMIT 1);"
+      ],
+      "tables": [
+        {
+          "name": "ShortUrls",
+          "columns": [
+            {
+              "name": "id",
+              "data_type": "serial primary key",
+              "constraints": [],
+              "description": "Unique identifier for each short URL."
+            },
+            {
+              "name": "original_url",
+              "data_type": "varchar(255)",
+              "constraints": [],
+              "description": "Original long URL submitted by user."
+            },
+            {
+              "name": "shortened_url",
+              "data_type": "varchar(10)",
+              "constraints": [],
+              "description": "Generated shortened URL."
+            },
+            {
+              "name": "alias",
+              "data_type": "varchar(50) null",
+              "constraints": [],
+              "description": "User-provided alias for the short URL."
+            },
+            {
+              "name": "expiration_date",
+              "data_type": "timestamp null",
+              "constraints": [],
+              "description": "Date when the short URL expires."
+            },
+            {
+              "name": "user_id",
+              "data_type": "int references Users(id)",
+              "constraints": [],
+              "description": "ID of the user who created the short URL."
+            }
+          ],
+          "indexes": [
+            {
+              "reasoning": "To quickly find a specific short URL given an ID or original URL.",
+              "name": "idx_short_urls_id",
+              "columns": [
+                "id"
+              ],
+              "index_type": "btree"
+            },
+            {
+              "reasoning": "To efficiently retrieve all active short URLs based on their expiration date.",
+              "name": "idx_short_urls_expiration",
+              "columns": [
+                "expiration_date"
+              ],
+              "index_type": "btree"
+            }
+          ],
+          "description": "Stores all URLs created by users.",
+          "estimated_row_count": "~7.04T rows/year"
+        },
+        {
+          "name": "Clicks",
+          "columns": [
+            {
+              "name": "click_id",
+              "data_type": "serial primary key",
+              "constraints": [],
+              "description": "Unique identifier for each click record."
+            },
+            {
+              "name": "short_url_id",
+              "data_type": "int references ShortUrls(id)",
+              "constraints": [],
+              "description": "ID of the short URL that was clicked."
+            },
+            {
+              "name": "ip_address",
+              "data_type": "inet",
+              "constraints": [],
+              "description": "IP address from which the click originated."
+            },
+            {
+              "name": "timestamp",
+              "data_type": "timestamptz",
+              "constraints": [],
+              "description": "Time and timestamp of the click event."
+            }
+          ],
+          "indexes": [
+            {
+              "reasoning": "To quickly identify clicks on a particular short URL.",
+              "name": "idx_clicks_short_url_id",
+              "columns": [
+                "short_url_id"
+              ],
+              "index_type": "btree"
+            }
+          ],
+          "description": "Tracks click analytics per short URL.",
+          "estimated_row_count": "~1.2B rows/year"
+        }
+      ],
+      "relationships": [
+        {
+          "from_table": "ShortUrls",
+          "to_table": "Clicks",
+          "relationship_type": "many-to-many",
+          "description": "Each short URL can have multiple click records, one for each visit."
+        }
+      ]
+    },
+    "cache_design": {
+      "cache_type": "distributed",
+      "cache_engine": "Redis Cluster",
+      "reasoning": "The product requires handling many redirects and analytics, with frequent reads and writes. The cache needs to manage high traffic efficiently. Needs up to 260,002,600.0 GB of memory. At a 85% hit ratio, peak database reads drop from 10,802 to 1,620 RPS.",
+      "confidence": "high",
+      "consistency_model": "read-after-write (every item is deleted or updated on write)",
+      "cache_hit_ratio_target": "85%",
+      "hot_key_risk_notes": "alias for custom URLs may get too much traffic if not managed properly.",
+      "cache_aside_vs_write_through": "mixed",
+      "estimated_memory_gb": 260002600.0,
+      "sample_access_pattern": "GET shortened_url:{original_url} -> miss -> load from database -> SET with 600s TTL",
+      "cached_items": [
+        {
+          "name": "shortened_url",
+          "source_table": "ShortUrls",
+          "cache_key_pattern": "shortened_url:{original_url}",
+          "ttl_seconds": 600,
+          "eviction_policy": "LRU",
+          "invalidation_strategy": "delete on write",
+          "reasoning": "Shortened URL generation and redirection are read-heavy operations."
+        },
+        {
+          "name": "click_data",
+          "source_table": "Clicks",
+          "cache_key_pattern": "click_id:{click_id}",
+          "ttl_seconds": 3600,
+          "eviction_policy": "LRU",
+          "invalidation_strategy": "update on write",
+          "reasoning": "Click analytics need to be updated frequently as clicks occur."
+        }
+      ]
+    },
+    "queue_expert": {
+      "broker_type": "message-queue",
+      "broker_engine": "RabbitMQ",
+      "reasoning": "The product requires handling various functionalities such as URL creation, redirection, and analytics tracking. Some of these tasks can be deferred to background processing to improve system responsiveness and scalability. About 11,265.43 messages per second at peak. Broker chosen because the load is small enough for a simple queue.",
+      "confidence": "high",
+      "backpressure_strategy": "messages wait in the queue and more workers start when the backlog grows",
+      "scaling_strategy": "workers needed at peak: UpdateShortUrlDetails 7, TrackClicks 1,544",
+      "estimated_throughput_msgs_per_sec": 11265.43,
+      "estimated_queue_depth_notes": "Close to empty normally. If workers stop for 10 minutes at peak, up to 6,759,259 messages wait.",
+      "sample_flow": "User service -> UpdateShortUrlDetails -> Background worker",
+      "topics": [
+        {
+          "name": "UpdateShortUrlDetails",
+          "producer": "User service",
+          "consumer": "Background worker",
+          "message_schema": "alias, expiration_date",
+          "delivery_guarantee": "at-least-once",
+          "ordering_requirement": "none",
+          "retry_policy": "5 retries with exponential backoff, then dead-letter",
+          "dead_letter_strategy": "Move to UpdateShortUrlDetails-dlq and alert when it is not empty",
+          "reasoning": "Users may need to set a custom alias for their short URLs or manage expiration dates after submitting them. These operations are not critical for immediate response but should still be handled promptly. Messages can arrive twice, so the consumer must skip ids it has already handled."
+        },
+        {
+          "name": "TrackClicks",
+          "producer": "Redirector service",
+          "consumer": "Background worker",
+          "message_schema": "short_url_id, ip_address, timestamp",
+          "delivery_guarantee": "at-least-once",
+          "ordering_requirement": "per-key",
+          "retry_policy": "5 retries with exponential backoff, then dead-letter",
+          "dead_letter_strategy": "Move to TrackClicks-dlq and alert when it is not empty",
+          "reasoning": "Click analytics must be tracked per short URL. This is important for performance monitoring and user engagement metrics. Tracking this in real-time would require significant database load, so it makes sense to handle it asynchronously. Messages can arrive twice, so the consumer must skip ids it has already handled."
+        }
+      ]
+    },
+    "api_design": {
+      "api_style": "REST",
+      "reasoning": "The new endpoints will allow users to create short URLs with optional aliases and expiration dates, as well as submit long URLs.",
+      "confidence": "low",
+      "base_path": "/api/v1",
+      "versioning_strategy": "Version in the URL, breaking changes get a new version",
+      "auth_strategy": "JWT bearer tokens with short-lived access tokens and refresh tokens",
+      "pagination_strategy": "cursor-based pagination with cursor and limit",
+      "error_format": "{\"error\": {\"code\", \"message\"}}, any endpoint can also return 429",
+      "endpoints": [
+        {
+          "method": "POST",
+          "path": "/api/v1/shortUrls",
+          "description": "Create a new short URL with optional alias and expiration date.",
+          "request_body_example": "{\n  \"original_url\": \"https://example.com/page\",\n  \"alias\": \"example alias\",\n  \"expiration_date\": \"2026-01-01T00:00:00Z\"\n}",
+          "requires_auth": true,
+          "rate_limit_notes": "60 requests/min per user",
+          "source_table": "ShortUrls",
+          "parameters": [
+            {
+              "name": "original_url",
+              "location": "body",
+              "data_type": "varchar(255)",
+              "required": true,
+              "description": "The original url"
+            },
+            {
+              "name": "alias",
+              "location": "body",
+              "data_type": "varchar(50) null",
+              "required": true,
+              "description": "The alias"
+            },
+            {
+              "name": "expiration_date",
+              "location": "body",
+              "data_type": "timestamp null",
+              "required": true,
+              "description": "The expiration date"
+            }
+          ],
+          "responses": [
+            {
+              "status_code": 201,
+              "description": "Created",
+              "example_body": "{\n  \"id\": 1,\n  \"original_url\": \"https://example.com/page\",\n  \"shortened_url\": \"https://example.com/page\",\n  \"alias\": \"example alias\",\n  \"expiration_date\": \"2026-01-01T00:00:00Z\",\n  \"user_id\": 1\n}"
+            },
+            {
+              "status_code": 400,
+              "description": "A field is missing or invalid",
+              "example_body": "{\"error\": {\"code\": 400, \"message\": \"A field is missing or invalid\"}}"
+            },
+            {
+              "status_code": 401,
+              "description": "Not logged in",
+              "example_body": "{\"error\": {\"code\": 401, \"message\": \"Not logged in\"}}"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/api/v1/shortUrls/{shortUrlId}",
+          "description": "Get details of a specific short URL by its ID.",
+          "request_body_example": null,
+          "requires_auth": false,
+          "rate_limit_notes": "600 requests/min per IP address",
+          "source_table": "ShortUrls",
+          "parameters": [
+            {
+              "name": "shortUrlId",
+              "location": "path",
+              "data_type": "string",
+              "required": true,
+              "description": "The shortUrlId"
+            }
+          ],
+          "responses": [
+            {
+              "status_code": 200,
+              "description": "Success",
+              "example_body": "{\n  \"id\": 1,\n  \"original_url\": \"https://example.com/page\",\n  \"shortened_url\": \"https://example.com/page\",\n  \"alias\": \"example alias\",\n  \"expiration_date\": \"2026-01-01T00:00:00Z\",\n  \"user_id\": 1\n}"
+            },
+            {
+              "status_code": 404,
+              "description": "Not found",
+              "example_body": "{\"error\": {\"code\": 404, \"message\": \"Not found\"}}"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/api/v1/users/{userId}/shortUrls",
+          "description": "List all short URLs created by a user.",
+          "request_body_example": null,
+          "requires_auth": true,
+          "rate_limit_notes": "600 requests/min per user",
+          "source_table": "ShortUrls",
+          "parameters": [
+            {
+              "name": "userId",
+              "location": "path",
+              "data_type": "string",
+              "required": true,
+              "description": "The userId"
+            },
+            {
+              "name": "page",
+              "location": "query",
+              "data_type": "string",
+              "required": false,
+              "description": "The page"
+            },
+            {
+              "name": "per_page",
+              "location": "query",
+              "data_type": "string",
+              "required": false,
+              "description": "The per page"
+            },
+            {
+              "name": "cursor",
+              "location": "query",
+              "data_type": "string",
+              "required": false,
+              "description": "next_cursor from the last page"
+            },
+            {
+              "name": "limit",
+              "location": "query",
+              "data_type": "integer",
+              "required": false,
+              "description": "Items per page, 20 by default"
+            }
+          ],
+          "responses": [
+            {
+              "status_code": 200,
+              "description": "One page of results",
+              "example_body": "{\n  \"items\": [\n    {\n      \"id\": 1,\n      \"original_url\": \"https://example.com/page\",\n      \"shortened_url\": \"https://example.com/page\",\n      \"alias\": \"example alias\",\n      \"expiration_date\": \"2026-01-01T00:00:00Z\",\n      \"user_id\": 1\n    }\n  ],\n  \"next_cursor\": \"abc123\"\n}"
+            },
+            {
+              "status_code": 403,
+              "description": "Not the owner",
+              "example_body": "{\"error\": {\"code\": 403, \"message\": \"Not the owner\"}}"
+            },
+            {
+              "status_code": 404,
+              "description": "Not found",
+              "example_body": "{\"error\": {\"code\": 404, \"message\": \"Not found\"}}"
+            }
+          ]
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/v1/shortUrls/{shortUrlId}",
+          "description": "Update an existing short URL with new alias and expiration date.",
+          "request_body_example": "{\n  \"alias\": \"example alias\",\n  \"expiration_date\": \"2026-01-01T00:00:00Z\"\n}",
+          "requires_auth": true,
+          "rate_limit_notes": "60 requests/min per user",
+          "source_table": "ShortUrls",
+          "parameters": [
+            {
+              "name": "shortUrlId",
+              "location": "path",
+              "data_type": "string",
+              "required": true,
+              "description": "The shortUrlId"
+            },
+            {
+              "name": "alias",
+              "location": "body",
+              "data_type": "varchar(50) null",
+              "required": false,
+              "description": "The alias"
+            },
+            {
+              "name": "expiration_date",
+              "location": "body",
+              "data_type": "timestamp null",
+              "required": false,
+              "description": "The expiration date"
+            }
+          ],
+          "responses": [
+            {
+              "status_code": 200,
+              "description": "Success",
+              "example_body": "{\n  \"id\": 1,\n  \"original_url\": \"https://example.com/page\",\n  \"shortened_url\": \"https://example.com/page\",\n  \"alias\": \"example alias\",\n  \"expiration_date\": \"2026-01-01T00:00:00Z\",\n  \"user_id\": 1\n}"
+            },
+            {
+              "status_code": 400,
+              "description": "A field is missing or invalid",
+              "example_body": "{\"error\": {\"code\": 400, \"message\": \"A field is missing or invalid\"}}"
+            },
+            {
+              "status_code": 403,
+              "description": "Not the owner",
+              "example_body": "{\"error\": {\"code\": 403, \"message\": \"Not the owner\"}}"
+            }
+          ]
+        },
+        {
+          "method": "DELETE",
+          "path": "/api/v1/shortUrls/{shortUrlId}",
+          "description": "Delete a short URL permanently.",
+          "request_body_example": null,
+          "requires_auth": true,
+          "rate_limit_notes": "60 requests/min per user",
+          "source_table": "ShortUrls",
+          "parameters": [
+            {
+              "name": "shortUrlId",
+              "location": "path",
+              "data_type": "string",
+              "required": true,
+              "description": "The shortUrlId"
+            }
+          ],
+          "responses": [
+            {
+              "status_code": 204,
+              "description": "Done, nothing to return",
+              "example_body": ""
+            },
+            {
+              "status_code": 403,
+              "description": "Not the owner",
+              "example_body": "{\"error\": {\"code\": 403, \"message\": \"Not the owner\"}}"
+            },
+            {
+              "status_code": 404,
+              "description": "Not found",
+              "example_body": "{\"error\": {\"code\": 404, \"message\": \"Not found\"}}"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/shortUrls/{shortUrlId}",
+          "description": "Redirect to the original URL from a shortened link.",
+          "request_body_example": null,
+          "requires_auth": false,
+          "rate_limit_notes": "600 requests/min per IP address",
+          "source_table": null,
+          "parameters": [
+            {
+              "name": "shortUrlId",
+              "location": "path",
+              "data_type": "string",
+              "required": true,
+              "description": "The shortUrlId"
+            }
+          ],
+          "responses": [
+            {
+              "status_code": 302,
+              "description": "Redirects to the target URL in the Location header",
+              "example_body": ""
+            },
+            {
+              "status_code": 404,
+              "description": "Not found",
+              "example_body": "{\"error\": {\"code\": 404, \"message\": \"Not found\"}}"
+            }
+          ]
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/v1/shortUrls/{shortUrlId}/setExpirationDate",
+          "description": "Set an expiration date for a short URL.",
+          "request_body_example": "{\n  \"expiration_date\": \"2026-01-01T00:00:00Z\"\n}",
+          "requires_auth": true,
+          "rate_limit_notes": "60 requests/min per user",
+          "source_table": "ShortUrls",
+          "parameters": [
+            {
+              "name": "shortUrlId",
+              "location": "path",
+              "data_type": "string",
+              "required": true,
+              "description": "The shortUrlId"
+            },
+            {
+              "name": "expiration_date",
+              "location": "body",
+              "data_type": "timestamp null",
+              "required": false,
+              "description": "The expiration date"
+            }
+          ],
+          "responses": [
+            {
+              "status_code": 200,
+              "description": "Success",
+              "example_body": "{\n  \"id\": 1,\n  \"original_url\": \"https://example.com/page\",\n  \"shortened_url\": \"https://example.com/page\",\n  \"alias\": \"example alias\",\n  \"expiration_date\": \"2026-01-01T00:00:00Z\",\n  \"user_id\": 1\n}"
+            },
+            {
+              "status_code": 400,
+              "description": "A field is missing or invalid",
+              "example_body": "{\"error\": {\"code\": 400, \"message\": \"A field is missing or invalid\"}}"
+            },
+            {
+              "status_code": 403,
+              "description": "Not the owner",
+              "example_body": "{\"error\": {\"code\": 403, \"message\": \"Not the owner\"}}"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/clicks/{shortUrlId}",
+          "description": "Track click analytics per short URL.",
+          "request_body_example": "{\n  \"ip_address\": \"example ip address\"\n}",
+          "requires_auth": true,
+          "rate_limit_notes": "60 requests/min per user",
+          "source_table": "Clicks",
+          "parameters": [
+            {
+              "name": "shortUrlId",
+              "location": "path",
+              "data_type": "string",
+              "required": true,
+              "description": "The shortUrlId"
+            },
+            {
+              "name": "ip_address",
+              "location": "body",
+              "data_type": "inet",
+              "required": true,
+              "description": "The ip address"
+            }
+          ],
+          "responses": [
+            {
+              "status_code": 201,
+              "description": "Created",
+              "example_body": "{\n  \"click_id\": 1,\n  \"short_url_id\": 1,\n  \"ip_address\": \"example ip address\",\n  \"timestamp\": \"2026-01-01T00:00:00Z\"\n}"
+            },
+            {
+              "status_code": 400,
+              "description": "A field is missing or invalid",
+              "example_body": "{\"error\": {\"code\": 400, \"message\": \"A field is missing or invalid\"}}"
+            },
+            {
+              "status_code": 401,
+              "description": "Not logged in",
+              "example_body": "{\"error\": {\"code\": 401, \"message\": \"Not logged in\"}}"
+            }
+          ]
+        }
+      ]
+    },
+    "cdn_design": null,
+    "storage_design": null,
+    "microservice_design": {
+      "services": [
+        {
+          "name": "ShortUrlService",
+          "responsibility": "Handles the creation, management, and redirection of short URLs including setting aliases and expiration dates.",
+          "owns_data": [
+            "ShortUrls",
+            "Clicks"
+          ]
+        },
+        {
+          "name": "RedirectorService",
+          "responsibility": "Manages redirects to original URLs and handles background job queues for updating details and tracking clicks.",
+          "owns_data": []
+        }
+      ],
+      "communications": [
+        {
+          "from_service": "ShortUrlService",
+          "to_service": "RedirectorService",
+          "pattern": "sync_rest",
+          "reason": "To ensure that each redirect call from ShortUrlService is processed promptly."
+        }
+      ],
+      "decomposition_rationale": "The system is divided into two main services based on their primary responsibilities: one for handling the creation, management, and redirection of short URLs, and another for tracking clicks and managing expiration dates. Left out 4 connection(s) to services that are not in the list.",
+      "shared_concerns": "an API gateway checks the login token, applies rate limits and routes requests. Every service sends logs and traces to one place, and reads its config from the environment"
+    },
+    "review_feedback": {
+      "approved": true,
+      "summary": "No conflicts found. The design meets most functional requirements and other constraints, but there are some areas needing improvement or clarification.",
+      "issues": []
+    },
+    "review_iterations": 2,
+    "errors": [],
+    "run_status": null
+  },
+  "judge_model": "ollama:qwen2.5:3b",
+  "judge_score": 75,
+  "grade": {
+    "checklist": [
+      {
+        "number": 1,
+        "evidence": "missing",
+        "met": false
+      },
+      {
+        "number": 2,
+        "evidence": "POST /api/v1/shortUrls - Create a new short URL with optional alias and expiration date.",
+        "met": true
+      },
+      {
+        "number": 3,
+        "evidence": "GET /api/v1/shortUrls/{shortUrlId} - Redirect to the original URL from a shortened link.",
+        "met": true
+      },
+      {
+        "number": 4,
+        "evidence": "GET /api/v1/clicks/{shortUrlId} - Track click analytics per short URL.",
+        "met": true
+      }
+    ],
+    "reasoning": "",
+    "correctness": 5,
+    "tradeoffs": 3
+  }
+}

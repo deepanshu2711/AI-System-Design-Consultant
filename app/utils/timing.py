@@ -18,7 +18,6 @@ def timed_node(name: str):
             start = time.perf_counter()
 
             try:
-                print('this is running',start)
                 result = await func(*args, **kwargs)
                 return result
             finally:
