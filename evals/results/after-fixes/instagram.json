@@ -1,0 +1,1231 @@
+{
+  "case": "instagram",
+  "seconds": 246,
+  "crash": null,
+  "checks": {
+    "did not crash": true,
+    "has clarified_requirements": true,
+    "has traffic_estimates": true,
+    "has capacity_plan": true,
+    "has database_design": true,
+    "has cache_design": true,
+    "has queue_expert": true,
+    "has api_design": true,
+    "has microservice_design": true,
+    "has review_feedback": true,
+    "has cdn_design": true,
+    "has storage_design": true,
+    "no agent errors": true,
+    "media detected correctly": true,
+    "DAU matches the answer": true,
+    "average RPS is realistic": true,
+    "every table has an owner": true,
+    "sections agree with each other": false,
+    "reviewer approved": false,
+    "cache memory is realistic": false
+  },
+  "check_score": 85,
+  "design": {
+    "user_query": "Design Instagram",
+    "clarified_requirements": {
+      "functional_requirements": [
+        "Users can post photos to their profile",
+        "Users can follow other users on the platform",
+        "Users can like other users' photo posts",
+        "Users can comment on other users' photo posts",
+        "Users can view their own home feed of recent activity",
+        "Users can view other users' home feeds based on following relationships",
+        "System must support direct messaging between users",
+        "Users can search for other users by username or hashtag"
+      ],
+      "non_functional_requirements": [
+        "Response latency for user actions should be under 200ms",
+        "System must handle at least 50M requests per second during peak hours",
+        "Feed updates must be consistent with eventual consistency model within 3 seconds",
+        "Likes and comments must be counted accurately across all devices",
+        "User profiles must persist even if the device is offline for up to an hour",
+        "System must ensure data integrity through transactional writes"
+      ],
+      "assumed_scale": "1 billion monthly active users, 500 million daily active users",
+      "explicit_assumptions": [
+        "Assuming no user authentication required beyond login/signup process",
+        "Assuming eventual consistency acceptable for real-time interactions such as likes and comments",
+        "Assuming mobile app development is included in this scope",
+        "Assuming Instagram Stories feature is not part of the current design scope"
+      ],
+      "involves_media_content": true
+    },
+    "user_clarifications": {
+      "How many users do you expect?": "1 billion monthly users, 500 million daily users",
+      "Which features are in scope?": "Photo posts, follows, likes, comments and a home feed",
+      "Is eventual consistency acceptable?": "Yes for feeds and like counts"
+    },
+    "clarification_rounds": null,
+    "pending_questions": null,
+    "traffic_estimates": {
+      "dau": 500000000,
+      "mau": 1000000000,
+      "peak_rps": 69444.4444,
+      "avg_rps": 34722.2222,
+      "read_write_ratio": "70:30",
+      "avg_request_size_kb": 4839.0,
+      "avg_response_size_kb": 4839.0,
+      "reasoning": "500,000,000 DAU x 6 requests per day = 34,722.22 average RPS. Peak is 2x average = 69,444.44 RPS. Assumptions: Explicit assumptions: No additional requirements stated; Implicit assumption: Mobile App Development Included.\n\nInputs:\ndau_millions: 500 (daily)\nmau_millionss: 1B (monthly), assuming MAU >= DAUs\ncalls_per_user_daily: photo posts + follows + like counts = 6,\navg_request_size_kb: API JSON only - excluding media content,\nextreme_factor: Assuming typical product behavior without sudden spikes"
+    },
+    "capacity_plan": {
+      "storage_per_day_gb": 13365299.9916,
+      "storage_per_year_tb": 4878334.4969,
+      "replication_factor": 3,
+      "bandwidth_peak_mbps": 4540185.1835,
+      "bandwidth_avg_mbps": 2270092.5917,
+      "estimated_compute_nodes": 142,
+      "reasoning": "Storage: (4,355,100.00 GB data + 100,000.00 GB media) per day x 3 copies = 13,365,299.99 GB per day. Average bandwidth: 1,344,166.67 Mbps API + 925,925.93 Mbps media (mostly served by the CDN). Servers: 69,444.44 peak RPS at 700 RPS each, 70% loaded, minimum 2 = 142. Assumptions: Assuming no user authentication required beyond login/signup process, eventual consistency acceptable for real-time interactions such as likes and comments, mobile app development included, Instagram Stories feature not part of current design scope",
+      "confidence": "high"
+    },
+    "database_design": {
+      "database_type": "SQL",
+      "reasoning": "Functional requirements include users posting photos, following others, liking and commenting on posts, viewing home feeds, direct messaging, and user search. Non-functional requirements focus on response latency, request handling capacity, consistency, accuracy of likes/comments, data persistence, and transactional writes. Media content is involved, so tables need to handle image uploads and storage.",
+      "confidence": "high",
+      "partitioning_strategy": "Partition tables above 100M rows: users by user_id (~1e+03T rows, grows with users); photos by photo_id (~1.2B rows/year); follows by follower_id (~9.12e+04T rows/year); likes by like_id (~1.2B rows/year); comments by comment_id (~1.2B rows/year); messages by message_id (~1.2B rows/year); search_index by search_id (~1.2B rows/year); media_storage by file_path (~1.2B rows/year).",
+      "sample_queries": [
+        "SELECT * FROM users WHERE user_id = 12345;",
+        "SELECT * FROM photos WHERE user_id = 67890 ORDER BY post_date DESC LIMIT 10;",
+        "SELECT COUNT(*) FROM likes WHERE photo_id = 12345;",
+        "SELECT * FROM follows WHERE follower_id = 67890 AND following_id IN (SELECT user_id FROM users WHERE username LIKE 'user%');"
+      ],
+      "tables": [
+        {
+          "name": "users",
+          "columns": [
+            {
+              "name": "user_id",
+              "data_type": "int",
+              "constraints": [],
+              "description": "Unique identifier for each user."
+            },
+            {
+              "name": "username",
+              "data_type": "varchar(255)",
+              "constraints": [],
+              "description": "Username used for login/signup process."
+            },
+            {
+              "name": "email",
+              "data_type": "varchar(255)",
+              "constraints": [],
+              "description": "Email address for user registration."
+            }
+          ],
+          "indexes": [
+            {
+              "reasoning": "Primary key index for unique user identification.",
+              "name": "users_pk",
+              "columns": [
+                "user_id"
+              ],
+              "index_type": "primary_key"
+            }
+          ],
+          "description": "User profiles with basic info and authentication details.",
+          "estimated_row_count": "~1e+03T rows, grows with users"
+        },
+        {
+          "name": "photos",
+          "columns": [
+            {
+              "name": "photo_id",
+              "data_type": "int",
+              "constraints": [],
+              "description": "Unique photo identifier."
+            },
+            {
+              "name": "user_id",
+              "data_type": "int",
+              "constraints": [],
+              "description": "ID of the user who posted the photo."
+            },
+            {
+              "name": "post_date",
+              "data_type": "timestamp",
+              "constraints": [],
+              "description": "Date and time when the photo was posted."
+            },
+            {
+              "name": "caption",
+              "data_type": "text",
+              "constraints": [],
+              "description": "Caption or description associated with the photo."
+            },
+            {
+              "name": "likes_count",
+              "data_type": "bigint",
+              "constraints": [],
+              "description": "Number of likes on this photo."
+            },
+            {
+              "name": "comments_count",
+              "data_type": "bigint",
+              "constraints": [],
+              "description": "Number of comments on this photo."
+            }
+          ],
+          "indexes": [
+            {
+              "reasoning": "Index for faster querying based on user ID to fetch photos by a specific user.",
+              "name": "photos_by_user_id",
+              "columns": [
+                "user_id"
+              ],
+              "index_type": "btree"
+            },
+            {
+              "reasoning": "Index for faster querying based on photo ID to fetch individual photo details.",
+              "name": "photos_pk",
+              "columns": [
+                "photo_id"
+              ],
+              "index_type": "primary_key"
+            }
+          ],
+          "description": "Photos uploaded by users, including metadata like post date/time, user ID, etc.",
+          "estimated_row_count": "~1.2B rows/year"
+        },
+        {
+          "name": "follows",
+          "columns": [
+            {
+              "name": "follower_id",
+              "data_type": "int",
+              "constraints": [],
+              "description": "ID of the follower user."
+            },
+            {
+              "name": "following_id",
+              "data_type": "int",
+              "constraints": [],
+              "description": "ID of the user being followed."
+            },
+            {
+              "name": "follow_date",
+              "data_type": "timestamp",
+              "constraints": [],
+              "description": "Date and time when the following relationship was established."
+            }
+          ],
+          "indexes": [
+            {
+              "reasoning": "Index for faster querying based on follower/user IDs to find who follows whom.",
+              "name": "follows_follower_following",
+              "columns": [
+                "follower_id",
+                "following_id"
+              ],
+              "index_type": "btree"
+            }
+          ],
+          "description": "Relationships where users follow other users, including timestamps for when they followed.",
+          "estimated_row_count": "~9.12e+04T rows/year"
+        },
+        {
+          "name": "likes",
+          "columns": [
+            {
+              "name": "like_id",
+              "data_type": "int",
+              "constraints": [],
+              "description": "Unique identifier for each like record."
+            },
+            {
+              "name": "user_id",
+              "data_type": "int",
+              "constraints": [],
+              "description": "ID of the user who liked the post."
+            },
+            {
+              "name": "photo_id",
+              "data_type": "int",
+              "constraints": [],
+              "description": "ID of the photo that received a like."
+            },
+            {
+              "name": "like_time",
+              "data_type": "timestamp",
+              "constraints": [],
+              "description": "Time when the like was recorded."
+            }
+          ],
+          "indexes": [
+            {
+              "reasoning": "Index for faster querying based on user ID to fetch likes made by a specific user.",
+              "name": "likes_by_user_id",
+              "columns": [
+                "user_id"
+              ],
+              "index_type": "btree"
+            },
+            {
+              "reasoning": "Index for faster querying based on photo ID to fetch likes for a specific photo.",
+              "name": "likes_pk",
+              "columns": [
+                "like_id"
+              ],
+              "index_type": "primary_key"
+            }
+          ],
+          "description": "Records of likes on photo posts by users.",
+          "estimated_row_count": "~1.2B rows/year"
+        },
+        {
+          "name": "comments",
+          "columns": [
+            {
+              "name": "comment_id",
+              "data_type": "int",
+              "constraints": [],
+              "description": "Unique identifier for each comment record."
+            },
+            {
+              "name": "user_id",
+              "data_type": "int",
+              "constraints": [],
+              "description": "ID of the user who posted the comment."
+            },
+            {
+              "name": "photo_id",
+              "data_type": "int",
+              "constraints": [],
+              "description": "ID of the photo that received the comment."
+            },
+            {
+              "name": "comment_text",
+              "data_type": "text",
+              "constraints": [],
+              "description": "Text content of the comment."
+            },
+            {
+              "name": "comment_time",
+              "data_type": "timestamp",
+              "constraints": [],
+              "description": "Time when the comment was posted."
+            }
+          ],
+          "indexes": [
+            {
+              "reasoning": "Index for faster querying based on user ID to fetch comments made by a specific user.",
+              "name": "comments_by_user_id",
+              "columns": [
+                "user_id"
+              ],
+              "index_type": "btree"
+            },
+            {
+              "reasoning": "Index for faster querying based on photo ID to fetch comments for a specific photo.",
+              "name": "comments_pk",
+              "columns": [
+                "comment_id"
+              ],
+              "index_type": "primary_key"
+            }
+          ],
+          "description": "Comments left by users on photo posts, including timestamps and text content.",
+          "estimated_row_count": "~1.2B rows/year"
+        },
+        {
+          "name": "messages",
+          "columns": [
+            {
+              "name": "message_id",
+              "data_type": "int",
+              "constraints": [],
+              "description": "Unique identifier for each message record."
+            },
+            {
+              "name": "sender_id",
+              "data_type": "int",
+              "constraints": [],
+              "description": "ID of the sender user who sent the message."
+            },
+            {
+              "name": "recipient_id",
+              "data_type": "int",
+              "constraints": [],
+              "description": "ID of the recipient user who received the message."
+            },
+            {
+              "name": "message_text",
+              "data_type": "text",
+              "constraints": [],
+              "description": "Text content of the message."
+            },
+            {
+              "name": "send_time",
+              "data_type": "timestamp",
+              "constraints": [],
+              "description": "Time when the message was sent."
+            }
+          ],
+          "indexes": [
+            {
+              "reasoning": "Index for faster querying based on sender/user IDs to find messages from a specific user.",
+              "name": "messages_by_sender_id",
+              "columns": [
+                "sender_id"
+              ],
+              "index_type": "btree"
+            },
+            {
+              "reasoning": "Index for faster querying based on recipient/user IDs to find messages to a specific user.",
+              "name": "messages_by_recipient_id",
+              "columns": [
+                "recipient_id"
+              ],
+              "index_type": "btree"
+            }
+          ],
+          "description": "Direct messages between users, including timestamps and message text.",
+          "estimated_row_count": "~1.2B rows/year"
+        },
+        {
+          "name": "search_index",
+          "columns": [
+            {
+              "name": "search_id",
+              "data_type": "int",
+              "constraints": [],
+              "description": "Unique identifier for each search record."
+            },
+            {
+              "name": "user_id",
+              "data_type": "int",
+              "constraints": [],
+              "description": "ID of the user who is being searched."
+            },
+            {
+              "name": "username",
+              "data_type": "varchar(255)",
+              "constraints": [],
+              "description": "Username used in search queries."
+            },
+            {
+              "name": "hashtag",
+              "data_type": "text",
+              "constraints": [],
+              "description": "Hashtag used in search queries."
+            },
+            {
+              "name": "search_time",
+              "data_type": "timestamp",
+              "constraints": [],
+              "description": "Time when the search was performed."
+            }
+          ],
+          "indexes": [
+            {
+              "reasoning": "Index for faster querying based on user ID to find searches made by a specific user.",
+              "name": "searches_by_user_id",
+              "columns": [
+                "user_id"
+              ],
+              "index_type": "btree"
+            },
+            {
+              "reasoning": "Index for faster querying based on search term (username/hashtag) to find relevant searches.",
+              "name": "searches_pk",
+              "columns": [
+                "search_id"
+              ],
+              "index_type": "primary_key"
+            }
+          ],
+          "description": "Search index for users by username or hashtag, including timestamps and search terms.",
+          "estimated_row_count": "~1.2B rows/year"
+        },
+        {
+          "name": "media_storage",
+          "columns": [
+            {
+              "name": "file_path",
+              "data_type": "varchar(255)",
+              "constraints": [],
+              "description": "Path where the media file is stored."
+            },
+            {
+              "name": "file_size",
+              "data_type": "bigint",
+              "constraints": [],
+              "description": "Size of the media file in bytes."
+            },
+            {
+              "name": "file_type",
+              "data_type": "text",
+              "constraints": [],
+              "description": "Type of the media file (e.g., image, video)."
+            }
+          ],
+          "indexes": [],
+          "description": "Storage table for media content, including file paths and metadata like size and type.",
+          "estimated_row_count": "~1.2B rows/year"
+        }
+      ],
+      "relationships": [
+        {
+          "from_table": "users",
+          "to_table": "photos",
+          "relationship_type": "one-to-many",
+          "description": "Users can post photos to their profile."
+        },
+        {
+          "from_table": "users",
+          "to_table": "follows",
+          "relationship_type": "many-to-many",
+          "description": "Users can follow other users on the platform."
+        },
+        {
+          "from_table": "users",
+          "to_table": "likes",
+          "relationship_type": "many-to-many",
+          "description": "Users can like other users' photo posts."
+        },
+        {
+          "from_table": "users",
+          "to_table": "comments",
+          "relationship_type": "many-to-many",
+          "description": "Users can comment on other users' photo posts."
+        },
+        {
+          "from_table": "users",
+          "to_table": "messages",
+          "relationship_type": "one-to-many",
+          "description": "Users can send direct messages between each other."
+        },
+        {
+          "from_table": "users",
+          "to_table": "search_index",
+          "relationship_type": "one-to-one",
+          "description": "User profiles are indexed for search functionality."
+        }
+      ]
+    },
+    "cache_design": {
+      "cache_type": "distributed",
+      "cache_engine": "Redis Cluster",
+      "reasoning": "The revised caching strategy addresses the identified issues by ensuring that cached items use valid database tables and improving consistency and efficiency. Needs up to 6,500,000,286,000.0 GB of memory. At a 90% hit ratio, peak database reads drop from 48,611 to 4,861 RPS.",
+      "confidence": "low",
+      "consistency_model": "read-after-write (every item is deleted or updated on write)",
+      "cache_hit_ratio_target": "90%",
+      "hot_key_risk_notes": "feed:{user_id} may become hot due to frequent updates from users' home feeds; consider implementing TTL only or increasing hit ratio targets.",
+      "cache_aside_vs_write_through": "mixed",
+      "estimated_memory_gb": 6500000286000.0,
+      "sample_access_pattern": "GET users:{user_id}:profile -> miss -> load from database -> SET with 3600s TTL",
+      "cached_items": [
+        {
+          "name": "users:user_id:profile",
+          "source_table": "users",
+          "cache_key_pattern": "users:{user_id}:profile",
+          "ttl_seconds": 3600,
+          "eviction_policy": "LRU",
+          "invalidation_strategy": "delete on write",
+          "reasoning": "User profiles persist even if offline for up to an hour, so caching their profile information is crucial."
+        },
+        {
+          "name": "home_feed:user_id:recent_activity",
+          "source_table": "photos, follows, likes, comments, messages, search_index, media_storage",
+          "cache_key_pattern": "home_feed:{user_id}:{timestamp}",
+          "ttl_seconds": 300,
+          "eviction_policy": "LRU",
+          "invalidation_strategy": "update on write",
+          "reasoning": "Users can view their own home feed of recent activity, which includes photo posts, follows, likes, and comments. Caching this will reduce the load on the database."
+        },
+        {
+          "name": "home_feed:other_user_id:recent_activity",
+          "source_table": "photos, follows, likes, comments, messages, search_index, media_storage",
+          "cache_key_pattern": "home_feed:{following_id}:{timestamp}",
+          "ttl_seconds": 300,
+          "eviction_policy": "LRU",
+          "invalidation_strategy": "delete on write",
+          "reasoning": "Users can view other users' home feeds based on following relationships. This requires fetching data from multiple tables to ensure accuracy."
+        }
+      ]
+    },
+    "queue_expert": {
+      "broker_type": "log-based-streaming",
+      "broker_engine": "Kafka",
+      "reasoning": "Given the product functionalities and traffic estimates, this system will need to handle a significant amount of read and write operations efficiently to ensure low response latency and high throughput during peak hours. About 465,277.78 messages per second at peak. Broker chosen because peak is above 20,000 messages per second.",
+      "confidence": "high",
+      "backpressure_strategy": "messages wait in the queue and more workers start when the backlog grows",
+      "scaling_strategy": "workers needed at peak: view_home_feed 695, follow_user 59,524",
+      "estimated_throughput_msgs_per_sec": 465277.78,
+      "estimated_queue_depth_notes": "Close to empty normally. If workers stop for 10 minutes at peak, up to 279,166,666 messages wait.",
+      "sample_flow": "users service -> view_home_feed -> home_feed_service",
+      "topics": [
+        {
+          "name": "view_home_feed",
+          "producer": "users service",
+          "consumer": "home_feed_service",
+          "message_schema": "user_id, post_date",
+          "delivery_guarantee": "at-least-once",
+          "ordering_requirement": "none",
+          "retry_policy": "5 retries with exponential backoff, then dead-letter",
+          "dead_letter_strategy": "Move to view_home_feed-dlq and alert when it is not empty",
+          "reasoning": "Users can view their own home feed of recent activity. This involves reading from the users table and photos table, which are frequently accessed by multiple services (like direct messaging). Without background processing, these reads could cause delays in responding to user requests. Messages can arrive twice, so the consumer must skip ids it has already handled."
+        },
+        {
+          "name": "follow_user",
+          "producer": "users service",
+          "consumer": "followers_service",
+          "message_schema": "follower_id, following_id, follow_date",
+          "delivery_guarantee": "at-least-once",
+          "ordering_requirement": "per-key",
+          "retry_policy": "5 retries with exponential backoff, then dead-letter",
+          "dead_letter_strategy": "Move to follow_user-dlq and alert when it is not empty",
+          "reasoning": "Users can follow other users on the platform. This requires updating both the followers and follows tables, as well as potentially sending notifications to the follower's home feed. The updates may be infrequent but require immediate consistency with the home feeds. Messages can arrive twice, so the consumer must skip ids it has already handled."
+        }
+      ]
+    },
+    "api_design": {
+      "api_style": "REST",
+      "reasoning": "The chosen endpoints cover all functional requirements while considering the non-functional requirements and database constraints. Tables without their own endpoint: users, messages, search_index, media_storage.",
+      "confidence": "high",
+      "base_path": "/api/v1",
+      "versioning_strategy": "Version in the URL, breaking changes get a new version",
+      "auth_strategy": "JWT bearer tokens with short-lived access tokens and refresh tokens",
+      "pagination_strategy": "cursor-based pagination with cursor and limit",
+      "error_format": "{\"error\": {\"code\", \"message\"}}, any endpoint can also return 429",
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/v1/users/{user_id}/home_feed",
+          "description": "Lists recent home feed posts of a specific user based on their own or followed accounts.",
+          "request_body_example": null,
+          "requires_auth": true,
+          "rate_limit_notes": "600 requests/min per user",
+          "source_table": "photos",
+          "parameters": [
+            {
+              "name": "user_id",
+              "location": "path",
+              "data_type": "int",
+              "required": true,
+              "description": "The user id"
+            },
+            {
+              "name": "cursor",
+              "location": "query",
+              "data_type": "string",
+              "required": false,
+              "description": "next_cursor from the last page"
+            },
+            {
+              "name": "limit",
+              "location": "query",
+              "data_type": "integer",
+              "required": false,
+              "description": "Items per page, 20 by default"
+            }
+          ],
+          "responses": [
+            {
+              "status_code": 200,
+              "description": "One page of results",
+              "example_body": "{\n  \"items\": [\n    {\n      \"photo_id\": 1,\n      \"user_id\": 1,\n      \"post_date\": \"2026-01-01T00:00:00Z\",\n      \"caption\": \"example caption\",\n      \"likes_count\": 1,\n      \"comments_count\": 1\n    }\n  ],\n  \"next_cursor\": \"abc123\"\n}"
+            },
+            {
+              "status_code": 401,
+              "description": "Not logged in",
+              "example_body": "{\"error\": {\"code\": 401, \"message\": \"Not logged in\"}}"
+            },
+            {
+              "status_code": 404,
+              "description": "Not found",
+              "example_body": "{\"error\": {\"code\": 404, \"message\": \"Not found\"}}"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/api/v1/users/{user_id}/liked_photos",
+          "description": "Lists photos posted by other users that are liked by the current user.",
+          "request_body_example": null,
+          "requires_auth": true,
+          "rate_limit_notes": "600 requests/min per user",
+          "source_table": "photos",
+          "parameters": [
+            {
+              "name": "user_id",
+              "location": "path",
+              "data_type": "int",
+              "required": true,
+              "description": "The user id"
+            },
+            {
+              "name": "cursor",
+              "location": "query",
+              "data_type": "string",
+              "required": false,
+              "description": "next_cursor from the last page"
+            },
+            {
+              "name": "limit",
+              "location": "query",
+              "data_type": "integer",
+              "required": false,
+              "description": "Items per page, 20 by default"
+            }
+          ],
+          "responses": [
+            {
+              "status_code": 200,
+              "description": "One page of results",
+              "example_body": "{\n  \"items\": [\n    {\n      \"photo_id\": 1,\n      \"user_id\": 1,\n      \"post_date\": \"2026-01-01T00:00:00Z\",\n      \"caption\": \"example caption\",\n      \"likes_count\": 1,\n      \"comments_count\": 1\n    }\n  ],\n  \"next_cursor\": \"abc123\"\n}"
+            },
+            {
+              "status_code": 401,
+              "description": "Not logged in",
+              "example_body": "{\"error\": {\"code\": 401, \"message\": \"Not logged in\"}}"
+            },
+            {
+              "status_code": 404,
+              "description": "Not found",
+              "example_body": "{\"error\": {\"code\": 404, \"message\": \"Not found\"}}"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/api/v1/photos/{photo_id}/comments",
+          "description": "Lists comments made on a photo post by the current user.",
+          "request_body_example": null,
+          "requires_auth": true,
+          "rate_limit_notes": "600 requests/min per user",
+          "source_table": "comments",
+          "parameters": [
+            {
+              "name": "photo_id",
+              "location": "path",
+              "data_type": "int",
+              "required": true,
+              "description": "The photo id"
+            },
+            {
+              "name": "cursor",
+              "location": "query",
+              "data_type": "string",
+              "required": false,
+              "description": "next_cursor from the last page"
+            },
+            {
+              "name": "limit",
+              "location": "query",
+              "data_type": "integer",
+              "required": false,
+              "description": "Items per page, 20 by default"
+            }
+          ],
+          "responses": [
+            {
+              "status_code": 200,
+              "description": "One page of results",
+              "example_body": "{\n  \"items\": [\n    {\n      \"comment_id\": 1,\n      \"user_id\": 1,\n      \"photo_id\": 1,\n      \"comment_text\": \"example comment text\",\n      \"comment_time\": \"2026-01-01T00:00:00Z\"\n    }\n  ],\n  \"next_cursor\": \"abc123\"\n}"
+            },
+            {
+              "status_code": 401,
+              "description": "Not logged in",
+              "example_body": "{\"error\": {\"code\": 401, \"message\": \"Not logged in\"}}"
+            },
+            {
+              "status_code": 404,
+              "description": "Not found",
+              "example_body": "{\"error\": {\"code\": 404, \"message\": \"Not found\"}}"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/api/v1/users/{user_id}/followers",
+          "description": "Lists all followers of the current user.",
+          "request_body_example": null,
+          "requires_auth": true,
+          "rate_limit_notes": "600 requests/min per user",
+          "source_table": "follows",
+          "parameters": [
+            {
+              "name": "user_id",
+              "location": "path",
+              "data_type": "string",
+              "required": true,
+              "description": "The user id"
+            },
+            {
+              "name": "cursor",
+              "location": "query",
+              "data_type": "string",
+              "required": false,
+              "description": "next_cursor from the last page"
+            },
+            {
+              "name": "limit",
+              "location": "query",
+              "data_type": "integer",
+              "required": false,
+              "description": "Items per page, 20 by default"
+            }
+          ],
+          "responses": [
+            {
+              "status_code": 200,
+              "description": "One page of results",
+              "example_body": "{\n  \"items\": [\n    {\n      \"follower_id\": 1,\n      \"following_id\": 1,\n      \"follow_date\": \"2026-01-01T00:00:00Z\"\n    }\n  ],\n  \"next_cursor\": \"abc123\"\n}"
+            },
+            {
+              "status_code": 401,
+              "description": "Not logged in",
+              "example_body": "{\"error\": {\"code\": 401, \"message\": \"Not logged in\"}}"
+            },
+            {
+              "status_code": 404,
+              "description": "Not found",
+              "example_body": "{\"error\": {\"code\": 404, \"message\": \"Not found\"}}"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/api/v1/users/{user_id}/following",
+          "description": "Lists all followed users by the current user.",
+          "request_body_example": null,
+          "requires_auth": true,
+          "rate_limit_notes": "600 requests/min per user",
+          "source_table": "follows",
+          "parameters": [
+            {
+              "name": "user_id",
+              "location": "path",
+              "data_type": "string",
+              "required": true,
+              "description": "The user id"
+            },
+            {
+              "name": "cursor",
+              "location": "query",
+              "data_type": "string",
+              "required": false,
+              "description": "next_cursor from the last page"
+            },
+            {
+              "name": "limit",
+              "location": "query",
+              "data_type": "integer",
+              "required": false,
+              "description": "Items per page, 20 by default"
+            }
+          ],
+          "responses": [
+            {
+              "status_code": 200,
+              "description": "One page of results",
+              "example_body": "{\n  \"items\": [\n    {\n      \"follower_id\": 1,\n      \"following_id\": 1,\n      \"follow_date\": \"2026-01-01T00:00:00Z\"\n    }\n  ],\n  \"next_cursor\": \"abc123\"\n}"
+            },
+            {
+              "status_code": 401,
+              "description": "Not logged in",
+              "example_body": "{\"error\": {\"code\": 401, \"message\": \"Not logged in\"}}"
+            },
+            {
+              "status_code": 404,
+              "description": "Not found",
+              "example_body": "{\"error\": {\"code\": 404, \"message\": \"Not found\"}}"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/users/{user_id}/photos",
+          "description": "Creates a new photo post for the current user with optional caption and media file upload.",
+          "request_body_example": "{\n  \"caption\": \"example caption\",\n  \"media_file\": \"example media file\"\n}",
+          "requires_auth": true,
+          "rate_limit_notes": "60 requests/min per user",
+          "source_table": "photos",
+          "parameters": [
+            {
+              "name": "user_id",
+              "location": "path",
+              "data_type": "int",
+              "required": true,
+              "description": "The user id"
+            },
+            {
+              "name": "caption",
+              "location": "body",
+              "data_type": "text",
+              "required": true,
+              "description": "The caption"
+            },
+            {
+              "name": "media_file",
+              "location": "body",
+              "data_type": "string",
+              "required": true,
+              "description": "The media file"
+            }
+          ],
+          "responses": [
+            {
+              "status_code": 201,
+              "description": "Created",
+              "example_body": "{\n  \"photo_id\": 1,\n  \"user_id\": 1,\n  \"post_date\": \"2026-01-01T00:00:00Z\",\n  \"caption\": \"example caption\",\n  \"likes_count\": 1,\n  \"comments_count\": 1\n}"
+            },
+            {
+              "status_code": 400,
+              "description": "A field is missing or invalid",
+              "example_body": "{\"error\": {\"code\": 400, \"message\": \"A field is missing or invalid\"}}"
+            },
+            {
+              "status_code": 401,
+              "description": "Not logged in",
+              "example_body": "{\"error\": {\"code\": 401, \"message\": \"Not logged in\"}}"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/photos/{photo_id}/like",
+          "description": "Likes a photo post made by another user.",
+          "request_body_example": null,
+          "requires_auth": true,
+          "rate_limit_notes": "60 requests/min per user",
+          "source_table": "likes",
+          "parameters": [
+            {
+              "name": "photo_id",
+              "location": "path",
+              "data_type": "int",
+              "required": true,
+              "description": "The photo id"
+            }
+          ],
+          "responses": [
+            {
+              "status_code": 204,
+              "description": "Done, nothing to return",
+              "example_body": ""
+            },
+            {
+              "status_code": 401,
+              "description": "Not logged in",
+              "example_body": "{\"error\": {\"code\": 401, \"message\": \"Not logged in\"}}"
+            },
+            {
+              "status_code": 404,
+              "description": "Not found",
+              "example_body": "{\"error\": {\"code\": 404, \"message\": \"Not found\"}}"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/photos/{photo_id}/comment",
+          "description": "Comments on a photo post made by another user.",
+          "request_body_example": "{\n  \"comment_text\": \"example comment text\"\n}",
+          "requires_auth": true,
+          "rate_limit_notes": "60 requests/min per user",
+          "source_table": "comments",
+          "parameters": [
+            {
+              "name": "photo_id",
+              "location": "path",
+              "data_type": "int",
+              "required": true,
+              "description": "The photo id"
+            },
+            {
+              "name": "comment_text",
+              "location": "body",
+              "data_type": "text",
+              "required": true,
+              "description": "The comment text"
+            }
+          ],
+          "responses": [
+            {
+              "status_code": 204,
+              "description": "Done, nothing to return",
+              "example_body": ""
+            },
+            {
+              "status_code": 400,
+              "description": "A field is missing or invalid",
+              "example_body": "{\"error\": {\"code\": 400, \"message\": \"A field is missing or invalid\"}}"
+            },
+            {
+              "status_code": 401,
+              "description": "Not logged in",
+              "example_body": "{\"error\": {\"code\": 401, \"message\": \"Not logged in\"}}"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/users/{follower_id}/follows/{following_id}",
+          "description": "Follows another user, creating a follow relationship.",
+          "request_body_example": null,
+          "requires_auth": true,
+          "rate_limit_notes": "60 requests/min per user",
+          "source_table": "follows",
+          "parameters": [
+            {
+              "name": "follower_id",
+              "location": "path",
+              "data_type": "int",
+              "required": true,
+              "description": "The follower id"
+            },
+            {
+              "name": "following_id",
+              "location": "path",
+              "data_type": "int",
+              "required": true,
+              "description": "The following id"
+            }
+          ],
+          "responses": [
+            {
+              "status_code": 201,
+              "description": "Created",
+              "example_body": "{\n  \"follower_id\": 1,\n  \"following_id\": 1,\n  \"follow_date\": \"2026-01-01T00:00:00Z\"\n}"
+            },
+            {
+              "status_code": 403,
+              "description": "Not the owner",
+              "example_body": "{\"error\": {\"code\": 403, \"message\": \"Not the owner\"}}"
+            },
+            {
+              "status_code": 404,
+              "description": "Not found",
+              "example_body": "{\"error\": {\"code\": 404, \"message\": \"Not found\"}}"
+            }
+          ]
+        },
+        {
+          "method": "DELETE",
+          "path": "/api/v1/users/{follower_id}/unfollows/{following_id}",
+          "description": "Unfollows another user, removing the follow relationship.",
+          "request_body_example": null,
+          "requires_auth": true,
+          "rate_limit_notes": "60 requests/min per user",
+          "source_table": "follows",
+          "parameters": [
+            {
+              "name": "follower_id",
+              "location": "path",
+              "data_type": "int",
+              "required": true,
+              "description": "The follower id"
+            },
+            {
+              "name": "following_id",
+              "location": "path",
+              "data_type": "int",
+              "required": true,
+              "description": "The following id"
+            }
+          ],
+          "responses": [
+            {
+              "status_code": 204,
+              "description": "Done, nothing to return",
+              "example_body": ""
+            },
+            {
+              "status_code": 403,
+              "description": "Not the owner",
+              "example_body": "{\"error\": {\"code\": 403, \"message\": \"Not the owner\"}}"
+            },
+            {
+              "status_code": 404,
+              "description": "Not found",
+              "example_body": "{\"error\": {\"code\": 404, \"message\": \"Not found\"}}"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/uploads",
+          "description": "Get a signed link to upload a photo, video or file before sharing it",
+          "request_body_example": "{\n  \"file_name\": \"example file name\",\n  \"content_type\": \"example content type\"\n}",
+          "requires_auth": true,
+          "rate_limit_notes": "60 requests/min per user",
+          "source_table": null,
+          "parameters": [
+            {
+              "name": "file_name",
+              "location": "body",
+              "data_type": "string",
+              "required": true,
+              "description": "The file name"
+            },
+            {
+              "name": "content_type",
+              "location": "body",
+              "data_type": "string",
+              "required": true,
+              "description": "The content type"
+            }
+          ],
+          "responses": [
+            {
+              "status_code": 200,
+              "description": "Success",
+              "example_body": "{\n  \"upload_url\": \"https://example.com/page\",\n  \"file_url\": \"https://example.com/page\"\n}"
+            },
+            {
+              "status_code": 400,
+              "description": "A field is missing or invalid",
+              "example_body": "{\"error\": {\"code\": 400, \"message\": \"A field is missing or invalid\"}}"
+            },
+            {
+              "status_code": 401,
+              "description": "Not logged in",
+              "example_body": "{\"error\": {\"code\": 401, \"message\": \"Not logged in\"}}"
+            }
+          ]
+        }
+      ]
+    },
+    "cdn_design": {
+      "needed": true,
+      "cdn_provider": "CloudFront",
+      "cached_content_types": [
+        "Profile Photos (cached 1 minute)",
+        "Home Feed Images (cached 1 day, signed URLs)"
+      ],
+      "cache_invalidation_strategy": "Home Feed Images: purge the URL when the file is replaced; Profile Photos: let it expire after 1 minute",
+      "edge_locations_strategy": "Use edge locations in and near India.",
+      "reasoning": "Given the high volume of media content (photos, videos) being generated and consumed, coupled with frequent access patterns for profile photos and home feeds, caching these files at edge locations can significantly reduce latency and improve overall system performance by serving static assets closer to end-users. At a hit ratio of about 88%, peak file traffic from storage drops from 1.9 Tbps to 231.5 Gbps. Private files (Home Feed Images) use signed URLs that expire.",
+      "confidence": "high"
+    },
+    "storage_design": {
+      "needed": true,
+      "storage_provider": "AWS S3",
+      "buckets": [
+        {
+          "name": "users-post-photos",
+          "content_type": "user photos",
+          "storage_class": "standard",
+          "access_pattern": "users upload with a signed URL, private, read with a signed URL that expires",
+          "lifecycle_policy": "delete after 30 days"
+        },
+        {
+          "name": "system-thumbnails",
+          "content_type": "thumbnails",
+          "storage_class": "standard",
+          "access_pattern": "written by background workers, anyone can read through the CDN",
+          "lifecycle_policy": "keep forever"
+        },
+        {
+          "name": "system-conversions",
+          "content_type": "converted videos",
+          "storage_class": "standard, then archive",
+          "access_pattern": "written by background workers, private, read with a signed URL that expires",
+          "lifecycle_policy": "move to archive after 30 days, delete after 1 year"
+        },
+        {
+          "name": "media-storage",
+          "content_type": "all media files",
+          "storage_class": "standard, then infrequent access",
+          "access_pattern": "users upload with a signed URL, private, read with a signed URL that expires",
+          "lifecycle_policy": "move to infrequent access after 90 days, delete after 1 year"
+        }
+      ],
+      "total_estimated_storage_tb_year": 36500.0,
+      "reasoning": "To support a high volume of media content and ensure efficient querying and access patterns, we need to store files in separate buckets based on their lifecycle needs. About 36.5 PB of new files per year, before any are deleted. Users upload straight to storage, so large files never pass through the API servers.",
+      "confidence": "high"
+    },
+    "microservice_design": {
+      "services": [
+        {
+          "name": "UsersService",
+          "responsibility": "Handles all user-related operations including login/signup, profile management, following/unfollowing other users, messaging, and search functionality.",
+          "owns_data": [
+            "users",
+            "photos",
+            "likes",
+            "comments",
+            "messages",
+            "search_index",
+            "media_storage",
+            "follows"
+          ]
+        },
+        {
+          "name": "PhotosService",
+          "responsibility": "Manages photo uploads, likes, comments, and views for photo posts.",
+          "owns_data": []
+        },
+        {
+          "name": "FollowersService",
+          "responsibility": "Handles follow relationships between users.",
+          "owns_data": []
+        },
+        {
+          "name": "MessagesService",
+          "responsibility": "Manages direct messaging between users.",
+          "owns_data": []
+        },
+        {
+          "name": "SearchIndexService",
+          "responsibility": "Maintains the search index to support user searches by username or hashtag.",
+          "owns_data": []
+        }
+      ],
+      "communications": [
+        {
+          "from_service": "UsersService",
+          "to_service": "PhotosService",
+          "pattern": "sync_rest",
+          "reason": "To create a new photo post."
+        },
+        {
+          "from_service": "UsersService",
+          "to_service": "FollowersService",
+          "pattern": "async_event",
+          "reason": "To follow another user and establish a follow relationship."
+        },
+        {
+          "from_service": "UsersService",
+          "to_service": "MessagesService",
+          "pattern": "async_event",
+          "reason": "To send a direct message to another user."
+        },
+        {
+          "from_service": "SearchIndexService",
+          "to_service": "UsersService",
+          "pattern": "async_event",
+          "reason": "To update the search index with user profile information."
+        }
+      ],
+      "decomposition_rationale": "The system is divided into core services that handle specific functionalities such as photos, likes, comments, follows, messages, and searches, while ensuring data consistency through background job processing. Left out 2 connection(s) to services that are not in the list.",
+      "shared_concerns": "an API gateway checks the login token, applies rate limits and routes requests. Every service sends logs and traces to one place, and reads its config from the environment"
+    },
+    "review_feedback": {
+      "approved": false,
+      "summary": "2 to fix, 0 to check. The design meets most functional requirements but lacks specific details for some endpoints and does not address caching or background job considerations.",
+      "issues": [
+        {
+          "target": "cache_expert_agent",
+          "severity": "blocker",
+          "description": "Cached item 'home_feed:user_id:recent_activity' uses table 'photos, follows, likes, comments, messages, search_index, media_storage', which does not exist.",
+          "suggested_fix": "Use one of these tables: users, photos, follows, likes, comments, messages, search_index, media_storage."
+        },
+        {
+          "target": "cache_expert_agent",
+          "severity": "blocker",
+          "description": "Cached item 'home_feed:other_user_id:recent_activity' uses table 'photos, follows, likes, comments, messages, search_index, media_storage', which does not exist.",
+          "suggested_fix": "Use one of these tables: users, photos, follows, likes, comments, messages, search_index, media_storage."
+        }
+      ]
+    },
+    "review_iterations": 3,
+    "errors": [],
+    "run_status": null
+  }
+}

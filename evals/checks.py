@@ -35,4 +35,9 @@ def run_checks(case: dict, state: dict) -> dict[str, bool]:
 
     review = state.get("review_feedback")
     checks["reviewer approved"] = bool(review and review.approved)
+
+    cache = state.get("cache_design")
+    checks["cache memory is realistic"] = bool(
+        cache and cache.estimated_memory_gb <= 50_000)
+
     return checks

@@ -25,9 +25,10 @@ llm_with_structure = llm.with_structured_output(TrafficEstimate)
 prompt = ChatPromptTemplate.from_messages([
     ("system", TRAFFIC_ESTIMATOR_SYSTEM_PROMPT),
     ("human",
+     "User's own answers:\n{user_clarifications}\n\n"
      "Clarified requirements:\n{clarified_requirements}\n\n"
      "Choose the traffic inputs."),
-])
+    ])
 
 def build_estimate(inputs: TrafficInputs) -> TrafficEstimate:
     dau = max(1, round(inputs.dau_millions * 1_000_000))
@@ -66,6 +67,7 @@ def build_estimate(inputs: TrafficInputs) -> TrafficEstimate:
 async def traffic_estimator_agent(state: DesignState):
     clarified_requirements = state["clarified_requirements"]
     messages = prompt.format_messages(
+        user_clarifications=state["user_clarifications"],
         clarified_requirements=clarified_requirements
     )
     #NOTE: this is what model decides

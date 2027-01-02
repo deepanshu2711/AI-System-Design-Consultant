@@ -4,12 +4,12 @@ CASES = [
         "query": "Design a URL shortener like Bitly",
         "answers": {
             "How many users do you expect?": "100 million monthly users, 10 million daily users",
-            "How much traffic?": "10 billion redirects per month, very read-heavy",
+            "How much traffic?": "3 billion redirects per month, very read-heavy",
             "What is out of scope?": "Custom domains and billing",
         },
         "media": False,
         "dau": 10_000_000,
-        "avg_rps": (3_000, 5_000),  # 10B / 30 days / 86,400 s = about 3,858
+        "avg_rps": (900, 1_500),
         "must_have": [
             "An endpoint that creates a short URL",
             "An endpoint that redirects a short URL to the original URL",
@@ -27,7 +27,7 @@ CASES = [
         },
         "media": True,
         "dau": 500_000_000,
-        "avg_rps": (30_000, 600_000),  # about 5 to 100 requests per user per day
+        "avg_rps": (30_000, 600_000),
         "must_have": [
             "Tables for users, posts and follows",
             "An endpoint that returns the home feed",
